@@ -181,7 +181,7 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
 			},
 			'workbench.editor.experimental.emptyEditorHintActions': {
 				'type': 'boolean',
-				'default': false,
+				'default': true,
 				'tags': ['experimental', 'onExp'],
 				'experiment': { mode: 'auto' },
 				'markdownDescription': localize("workbench.editor.experimental.emptyEditorHintActions", "Controls whether the empty editor hint of new untitled files shows a list of actions instead of a single line. Only applies when `#workbench.editor.empty.hint#` is `text`.")
@@ -398,7 +398,7 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
 				'type': 'string',
 				'enum': ['off', 'some', 'all'],
 				'enumDescriptions': [
-					localize('useModal.off', "Editors never open in a modal overlay."),
+					localize('useModal.off', "Editors only open in a modal overlay when they cannot open anywhere else."),
 					localize('useModal.some', "Certain editors such as Settings and Keyboard Shortcuts may open in a centered modal overlay."),
 					localize('useModal.all', "All editors open in a centered modal overlay."),
 				],
