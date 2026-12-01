@@ -5,7 +5,7 @@
 
 import { URI } from '../../../base/common/uri.js';
 import { Event } from '../../../base/common/event.js';
-import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
+import { IChannel, ipcBody, IpcUri, IServerChannel, toIpcUri } from '../../../base/parts/ipc/common/ipc.js';
 import { AbstractLoggerService, AbstractMessageLogger, AdapterLogger, DidChangeLoggersEvent, ILogger, ILoggerOptions, ILoggerResource, ILoggerService, isLogLevel, LogLevel } from './log.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IURITransformer } from '../../../base/common/uriIpc.js';
@@ -79,17 +79,19 @@ class Logger extends AbstractMessageLogger {
 
 	private isLoggerCreated: boolean = false;
 	private buffer: [LogLevel, string][] = [];
+	private readonly ipcFile: IpcUri;
 
 	constructor(
 		private readonly channel: IChannel,
-		private readonly file: URI,
+		file: URI,
 		logLevel: LogLevel,
 		loggerOptions?: ILoggerOptions,
 		windowId?: number | undefined
 	) {
 		super(loggerOptions?.logLevel === 'always');
 		this.setLevel(logLevel);
-		this.channel.call('createLogger', [file, loggerOptions, windowId])
+		this.ipcFile = toIpcUri(file);
+		this.channel.call('createLogger', ipcBody([this.ipcFile, loggerOptions, windowId]))
 			.then(() => {
 				this.doLog(this.buffer);
 				this.isLoggerCreated = true;
@@ -106,7 +108,7 @@ class Logger extends AbstractMessageLogger {
 	}
 
 	private doLog(messages: [LogLevel, string][]) {
-		this.channel.call('log', [this.file, messages]);
+		this.channel.call('log', ipcBody([this.ipcFile, messages]));
 	}
 }
 

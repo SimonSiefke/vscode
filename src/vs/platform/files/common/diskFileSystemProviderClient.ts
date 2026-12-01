@@ -12,7 +12,7 @@ import { Disposable, DisposableStore, IDisposable, toDisposable } from '../../..
 import { newWriteableStream, ReadableStreamEventPayload, ReadableStreamEvents } from '../../../base/common/stream.js';
 import { URI } from '../../../base/common/uri.js';
 import { generateUuid } from '../../../base/common/uuid.js';
-import { IChannel } from '../../../base/parts/ipc/common/ipc.js';
+import { IChannel, ipcBody, toIpcUri } from '../../../base/parts/ipc/common/ipc.js';
 import { createFileSystemProviderError, FileSystemProviderCapabilities, FileSystemProviderErrorCode, FileType, IFileAtomicReadOptions, IFileChange, IFileDeleteOptions, IFileOpenOptions, IFileOverwriteOptions, IFileReadStreamOptions, IFileSystemProviderError, IFileSystemProviderWithFileAtomicReadCapability, IFileSystemProviderWithFileCloneCapability, IFileSystemProviderWithFileFolderCopyCapability, IFileSystemProviderWithFileReadStreamCapability, IFileSystemProviderWithFileReadWriteCapability, IFileSystemProviderWithOpenReadWriteCloseCapability, IFileWriteOptions, IStat, IWatchOptions, IFileSystemProviderWithFileAtomicRenameCapability, IFileRealpathOptions } from './files.js';
 import { reviveFileChanges } from './watcher.js';
 
@@ -79,15 +79,15 @@ export class DiskFileSystemProviderClient extends Disposable implements
 	//#region File Metadata Resolving
 
 	stat(resource: URI): Promise<IStat> {
-		return this.channel.call('stat', [resource]);
+		return this.channel.call('stat', ipcBody([toIpcUri(resource)]));
 	}
 
 	realpath(resource: URI, options?: IFileRealpathOptions): Promise<string> {
-		return this.channel.call('realpath', [resource, options]);
+		return this.channel.call('realpath', ipcBody([toIpcUri(resource), options]));
 	}
 
 	readdir(resource: URI): Promise<[string, FileType][]> {
-		return this.channel.call('readdir', [resource]);
+		return this.channel.call('readdir', ipcBody([toIpcUri(resource)]));
 	}
 
 	//#endregion
@@ -95,7 +95,7 @@ export class DiskFileSystemProviderClient extends Disposable implements
 	//#region File Reading/Writing
 
 	async readFile(resource: URI, opts?: IFileAtomicReadOptions, token?: CancellationToken): Promise<Uint8Array> {
-		const { buffer } = await this.channel.call('readFile', [resource, opts], token) as VSBuffer;
+		const { buffer } = await this.channel.call('readFile', ipcBody([toIpcUri(resource), opts]), token) as VSBuffer;
 
 		return buffer;
 	}
@@ -105,7 +105,7 @@ export class DiskFileSystemProviderClient extends Disposable implements
 		const disposables = new DisposableStore();
 
 		// Reading as file stream goes through an event to the remote side
-		disposables.add(this.channel.listen<ReadableStreamEventPayload<VSBuffer>>('readFileStream', [resource, opts])(dataOrErrorOrEnd => {
+		disposables.add(this.channel.listen<ReadableStreamEventPayload<VSBuffer>>('readFileStream', ipcBody([toIpcUri(resource), opts]))(dataOrErrorOrEnd => {
 
 			// data
 			if (dataOrErrorOrEnd instanceof VSBuffer) {
@@ -160,19 +160,19 @@ export class DiskFileSystemProviderClient extends Disposable implements
 	}
 
 	writeFile(resource: URI, content: Uint8Array, opts: IFileWriteOptions): Promise<void> {
-		return this.channel.call('writeFile', [resource, VSBuffer.wrap(content), opts]);
+		return this.channel.call('writeFile', ipcBody([toIpcUri(resource), VSBuffer.wrap(content), opts]));
 	}
 
 	open(resource: URI, opts: IFileOpenOptions): Promise<number> {
-		return this.channel.call('open', [resource, opts]);
+		return this.channel.call('open', ipcBody([toIpcUri(resource), opts]));
 	}
 
 	close(fd: number): Promise<void> {
-		return this.channel.call('close', [fd]);
+		return this.channel.call('close', ipcBody([fd]));
 	}
 
 	async read(fd: number, pos: number, data: Uint8Array, offset: number, length: number): Promise<number> {
-		const [bytes, bytesRead]: [VSBuffer, number] = await this.channel.call('read', [fd, pos, length]);
+		const [bytes, bytesRead]: [VSBuffer, number] = await this.channel.call('read', ipcBody([fd, pos, length]));
 
 		// copy back the data that was written into the buffer on the remote
 		// side. we need to do this because buffers are not referenced by
@@ -184,7 +184,7 @@ export class DiskFileSystemProviderClient extends Disposable implements
 	}
 
 	write(fd: number, pos: number, data: Uint8Array, offset: number, length: number): Promise<number> {
-		return this.channel.call('write', [fd, pos, VSBuffer.wrap(data), offset, length]);
+		return this.channel.call('write', ipcBody([fd, pos, VSBuffer.wrap(data), offset, length]));
 	}
 
 	//#endregion
@@ -192,23 +192,23 @@ export class DiskFileSystemProviderClient extends Disposable implements
 	//#region Move/Copy/Delete/Create Folder
 
 	mkdir(resource: URI): Promise<void> {
-		return this.channel.call('mkdir', [resource]);
+		return this.channel.call('mkdir', ipcBody([toIpcUri(resource)]));
 	}
 
 	delete(resource: URI, opts: IFileDeleteOptions): Promise<void> {
-		return this.channel.call('delete', [resource, opts]);
+		return this.channel.call('delete', ipcBody([toIpcUri(resource), opts]));
 	}
 
 	rename(resource: URI, target: URI, opts: IFileOverwriteOptions): Promise<void> {
-		return this.channel.call('rename', [resource, target, opts]);
+		return this.channel.call('rename', ipcBody([toIpcUri(resource), toIpcUri(target), opts]));
 	}
 
 	renameFileAtomic(resource: URI, target: URI, opts: IFileOverwriteOptions): Promise<void> {
-		return this.channel.call('renameFileAtomic', [resource, target, opts]);
+		return this.channel.call('renameFileAtomic', ipcBody([toIpcUri(resource), toIpcUri(target), opts]));
 	}
 
 	copy(resource: URI, target: URI, opts: IFileOverwriteOptions): Promise<void> {
-		return this.channel.call('copy', [resource, target, opts]);
+		return this.channel.call('copy', ipcBody([toIpcUri(resource), toIpcUri(target), opts]));
 	}
 
 	//#endregion
@@ -216,7 +216,7 @@ export class DiskFileSystemProviderClient extends Disposable implements
 	//#region Clone File
 
 	cloneFile(resource: URI, target: URI): Promise<void> {
-		return this.channel.call('cloneFile', [resource, target]);
+		return this.channel.call('cloneFile', ipcBody([toIpcUri(resource), toIpcUri(target)]));
 	}
 
 	//#endregion
@@ -242,7 +242,7 @@ export class DiskFileSystemProviderClient extends Disposable implements
 		// for both events and errors from the watcher. So we need to
 		// unwrap the event from the remote and emit through the proper
 		// emitter.
-		this._register(this.channel.listen<IFileChange[] | string>('fileChange', [this.sessionId])(eventsOrError => {
+		this._register(this.channel.listen<IFileChange[] | string>('fileChange', ipcBody([this.sessionId]))(eventsOrError => {
 			if (Array.isArray(eventsOrError)) {
 				const events = eventsOrError;
 				this._onDidChange.fire(reviveFileChanges(events));
@@ -259,9 +259,9 @@ export class DiskFileSystemProviderClient extends Disposable implements
 		// back to us when we ask to dispose the watcher later.
 		const req = generateUuid();
 
-		this.channel.call('watch', [this.sessionId, req, resource, opts]);
+		this.channel.call('watch', ipcBody([this.sessionId, req, toIpcUri(resource), opts]));
 
-		return toDisposable(() => this.channel.call('unwatch', [this.sessionId, req]));
+		return toDisposable(() => this.channel.call('unwatch', ipcBody([this.sessionId, req])));
 	}
 
 	//#endregion
