@@ -24,7 +24,7 @@ import { ChannelClient as IPCClient, ChannelServer as IPCServer, IChannel, IChan
 export class Server<TContext extends string> extends IPCServer<TContext> {
 	constructor(ctx: TContext) {
 		super({
-			send: r => {
+			send: (r: VSBuffer) => {
 				try {
 					process.send?.((<Buffer>r.buffer).toString('base64'));
 				} catch (e) { /* not much to do */ }

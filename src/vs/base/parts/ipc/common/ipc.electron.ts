@@ -3,9 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { VSBuffer } from '../../../common/buffer.js';
 import { Event } from '../../../common/event.js';
-import { IMessagePassingProtocol } from './ipc.js';
+import { IStructuredCloneMessagePassingProtocol, StructuredCloneMessage } from './ipc.js';
 
 export interface Sender {
 	send(channel: string, msg: unknown): void;
@@ -16,16 +15,18 @@ export interface Sender {
  * for the implementation of the `IMessagePassingProtocol`. That style of API requires a channel
  * name for sending data.
  */
-export class Protocol implements IMessagePassingProtocol {
+export class Protocol implements IStructuredCloneMessagePassingProtocol {
 
-	constructor(private sender: Sender, readonly onMessage: Event<VSBuffer>) { }
+	readonly type = 'structuredClone';
 
-	send(message: VSBuffer): void {
-		try {
-			this.sender.send('vscode:message', message.buffer);
-		} catch (e) {
-			// systems are going down
-		}
+	constructor(private sender: Sender, readonly onMessage: Event<StructuredCloneMessage>) { }
+
+	/**
+	 * Throws when the message cannot be cloned or the other side is gone; the
+	 * channel layer falls back to the buffer encoding or drops the message.
+	 */
+	send(message: StructuredCloneMessage): void {
+		this.sender.send('vscode:message', message);
 	}
 
 	disconnect(): void {

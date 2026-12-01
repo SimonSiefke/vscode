@@ -13,8 +13,10 @@ import { Emitter, Event, EventMultiplexer, Relay } from '../../../common/event.j
 import { createSingleCallFunction } from '../../../common/functional.js';
 import { DisposableStore, dispose, IDisposable, toDisposable } from '../../../common/lifecycle.js';
 import { revive } from '../../../common/marshalling.js';
+import { env } from '../../../common/process.js';
 import * as strings from '../../../common/strings.js';
 import { isFunction, isUndefinedOrNull } from '../../../common/types.js';
+import { URI } from '../../../common/uri.js';
 
 /**
  * An `IChannel` is an abstraction over a collection of commands.
@@ -103,6 +105,93 @@ export interface IMessagePassingProtocol {
 	 * Wait for the write buffer (if applicable) to become empty.
 	 */
 	drain?(): Promise<void>;
+}
+
+/**
+ * A message of an {@link IStructuredCloneMessagePassingProtocol}: the `[header, body]`
+ * pair itself, or its buffer encoding when the pair could not be structured-cloned.
+ */
+export type StructuredCloneMessage = readonly [header: unknown, body: unknown] | Uint8Array;
+
+/**
+ * A protocol whose transport structured-clones what it sends (Electron IPC and message
+ * ports). Channel messages are sent as values: no JSON or buffer encoding and no walk
+ * over the message in JavaScript.
+ *
+ * Only plain data can be sent this way. Values are cloned as they are, so class instances
+ * lose their prototype, `toJSON` is not called and functions cannot be sent. {@link URI}
+ * instances stay revivable because they carry their marshalling id. `VSBuffer` and
+ * `Uint8Array` are supported as the whole message body and as array elements, like with
+ * the buffer encoding. See {@link IpcSafe} for the types that are safe to send.
+ */
+export interface IStructuredCloneMessagePassingProtocol {
+	readonly type: 'structuredClone';
+	send(message: StructuredCloneMessage): void;
+	readonly onMessage: Event<StructuredCloneMessage>;
+}
+
+export type IChannelMessagePassingProtocol = IMessagePassingProtocol | IStructuredCloneMessagePassingProtocol;
+
+export function isStructuredCloneProtocol(protocol: IChannelMessagePassingProtocol): protocol is IStructuredCloneMessagePassingProtocol {
+	return (protocol as Partial<IStructuredCloneMessagePassingProtocol>).type === 'structuredClone';
+}
+
+type IpcPrimitive = string | number | boolean | null | undefined;
+
+/**
+ * Checks at compile time that a value can be sent over every channel transport without
+ * relying on `toJSON` or revival: primitives, plain objects, arrays and `Uint8Array`.
+ * {@link URI}, `VSBuffer`, functions, promises and class instances with methods map to
+ * `never`; convert them explicitly, for example with {@link toIpcUri}.
+ *
+ * Use as `function f<T>(value: T & IpcSafe<T>)` or through {@link ipcSafe}.
+ */
+export type IpcSafe<T> =
+	T extends IpcPrimitive ? T :
+	T extends URI | VSBuffer | Function | Promise<unknown> | Map<unknown, unknown> | Set<unknown> | Date | RegExp ? never :
+	T extends Uint8Array ? T :
+	T extends readonly unknown[] ? { readonly [K in keyof T]: IpcSafe<T[K]> } :
+	T extends object ? { readonly [K in keyof T]: IpcSafe<T[K]> } :
+	never;
+
+/**
+ * Identity function that fails to compile unless `value` is {@link IpcSafe}.
+ */
+export function ipcSafe<T>(value: T & IpcSafe<T>): T {
+	return value;
+}
+
+/**
+ * Like {@link IpcSafe}, but also allows `VSBuffer` where every transport supports it: as
+ * the whole message body and as (nested) array elements.
+ */
+export type IpcSafeBody<T> =
+	T extends VSBuffer ? T :
+	T extends readonly unknown[] ? { readonly [K in keyof T]: IpcSafeBody<T[K]> } :
+	IpcSafe<T>;
+
+/**
+ * Identity function that fails to compile unless `value` is an {@link IpcSafeBody}, for
+ * example the arguments array of a channel call.
+ */
+export function ipcBody<T>(value: T & IpcSafeBody<T>): T {
+	return value;
+}
+
+/**
+ * The plain, explicitly converted form of a {@link URI} for {@link IpcSafe} messages.
+ * Revive it with `URI.revive` on the receiving side.
+ */
+export interface IpcUri {
+	readonly scheme: string;
+	readonly authority: string;
+	readonly path: string;
+	readonly query: string;
+	readonly fragment: string;
+}
+
+export function toIpcUri(uri: URI): IpcUri {
+	return { scheme: uri.scheme, authority: uri.authority, path: uri.path, query: uri.query, fragment: uri.fragment };
 }
 
 enum State {
@@ -324,6 +413,266 @@ export function deserialize(reader: IReader): any {
 	}
 }
 
+function encodeBufferMessage(header: unknown, body: unknown): VSBuffer {
+	const writer = new BufferWriter();
+	try {
+		serialize(writer, header);
+		serialize(writer, body);
+		return writer.buffer;
+	} finally {
+		writer.dispose();
+	}
+}
+
+/**
+ * Structured cloning a typed array copies its whole backing store. A small view, such as
+ * a pooled Node.js `Buffer`, would otherwise drag the whole pool along (64KB in Electron).
+ */
+function toExactBytes(bytes: Uint8Array): Uint8Array {
+	const backingStore = bytes.buffer;
+	if (bytes.byteOffset === 0 && bytes.byteLength === backingStore.byteLength && backingStore instanceof ArrayBuffer && !(backingStore as { resizable?: boolean }).resizable) {
+		return bytes;
+	}
+	return new Uint8Array(bytes);
+}
+
+const vsBufferKey = '$vscodeBuffer';
+
+/**
+ * Prepares a message body for structured cloning. Like the buffer encoding, it supports
+ * `VSBuffer` as the body and as array elements. It only looks at those positions, never
+ * into objects, and copies an array only when one of its elements is a buffer.
+ */
+function encodeStructuredCloneBody(value: unknown): unknown {
+	if (value instanceof VSBuffer) {
+		return { [vsBufferKey]: toExactBytes(value.buffer) };
+	}
+	if (value instanceof Uint8Array) {
+		return toExactBytes(value);
+	}
+	if (Array.isArray(value)) {
+		let result: unknown[] | undefined;
+		for (let i = 0; i < value.length; i++) {
+			const element = value[i];
+			if (typeof element === 'object' && element !== null) {
+				const encoded = encodeStructuredCloneBody(element);
+				if (encoded !== element) {
+					result ??= value.slice();
+					result[i] = encoded;
+				}
+			}
+		}
+		return result ?? value;
+	}
+	return value;
+}
+
+/**
+ * Reverses {@link encodeStructuredCloneBody} on a received (and therefore owned) value.
+ */
+function decodeStructuredCloneBody(value: unknown): unknown {
+	if (typeof value !== 'object' || value === null) {
+		return value;
+	}
+	if (Array.isArray(value)) {
+		for (let i = 0; i < value.length; i++) {
+			const element = value[i];
+			if (typeof element === 'object' && element !== null) {
+				value[i] = decodeStructuredCloneBody(element);
+			}
+		}
+		return value;
+	}
+	const bytes = (value as Record<string, unknown>)[vsBufferKey];
+	return bytes instanceof Uint8Array ? VSBuffer.wrap(bytes) : value;
+}
+
+type StructuredCloneValidationMode = 'off' | 'warn' | 'throw';
+
+function toValidation(mode: StructuredCloneValidationMode): ((header: unknown, body: unknown) => void) | undefined {
+	return mode === 'off' ? undefined : mode === 'warn' ? warnAboutNonPlainData : throwOnNonPlainData;
+}
+
+function getDefaultValidationMode(): StructuredCloneValidationMode {
+	const mode = env.VSCODE_IPC_VALIDATION;
+	if (mode === 'off' || mode === 'warn' || mode === 'throw') {
+		return mode;
+	}
+	return env.VSCODE_DEV ? 'warn' : 'off';
+}
+
+let structuredCloneValidation = toValidation(getDefaultValidationMode());
+
+/**
+ * Sets whether every structured-clone message is checked for data that is not plain
+ * (see {@link IpcSafe}). Defaults to `warn` in development builds and `off` otherwise;
+ * override with the `VSCODE_IPC_VALIDATION` environment variable (`off`, `warn` or
+ * `throw`). Returns a function that restores the previous setting.
+ */
+export function setStructuredCloneValidation(mode: StructuredCloneValidationMode): () => void {
+	const previous = structuredCloneValidation;
+	structuredCloneValidation = toValidation(mode);
+	return () => structuredCloneValidation = previous;
+}
+
+/**
+ * Returns where `value` contains something that a structured clone transports differently
+ * than the buffer encoding (`JSON.stringify`) did, or `undefined` when it is plain data.
+ */
+export function findNonPlainData(value: unknown, path = 'body', seen = new Set<object>()): string | undefined {
+	if (typeof value === 'function') {
+		return `${path} is a function`;
+	}
+	if (typeof value !== 'object' || value === null) {
+		return undefined;
+	}
+	if (seen.has(value)) {
+		return undefined;
+	}
+	seen.add(value);
+	if (value instanceof URI) {
+		return undefined;
+	}
+	if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+		return undefined;
+	}
+	const prototype = Object.getPrototypeOf(value);
+	if (prototype !== Object.prototype && prototype !== null && prototype !== Array.prototype) {
+		const name = prototype?.constructor?.name ?? 'unknown';
+		const hasMethods = typeof (value as { toJSON?: unknown }).toJSON === 'function' || Object.getOwnPropertyNames(prototype).some(key => key !== 'constructor' && typeof Object.getOwnPropertyDescriptor(prototype, key)?.value === 'function');
+		if (hasMethods) {
+			return `${path} is an instance of ${name}`;
+		}
+	}
+	for (const key of Object.keys(value)) {
+		const problem = findNonPlainData((value as Record<string, unknown>)[key], `${path}.${key}`, seen);
+		if (problem) {
+			return problem;
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Like {@link findNonPlainData}, but allows buffers where `encodeStructuredCloneBody`
+ * supports them: as the body and as (nested) array elements.
+ */
+function findNonPlainBody(value: unknown, path: string): string | undefined {
+	if (value instanceof VSBuffer) {
+		return undefined;
+	}
+	if (Array.isArray(value)) {
+		for (let i = 0; i < value.length; i++) {
+			const problem = findNonPlainBody(value[i], `${path}[${i}]`);
+			if (problem) {
+				return problem;
+			}
+		}
+		return undefined;
+	}
+	return findNonPlainData(value, path);
+}
+
+function getNonPlainDataProblem(header: unknown, body: unknown): string | undefined {
+	const problem = findNonPlainBody(body, 'body');
+	if (!problem) {
+		return undefined;
+	}
+	const [type, , channelName, name] = header as unknown[];
+	const request = typeof channelName === 'string' ? `${channelName}.${name}` : `response type ${type}`;
+	return `[IPC] ${request}: ${problem}. Structured cloning drops prototypes and ignores toJSON; send plain data instead (see IpcSafe).`;
+}
+
+const reportedProblems = new Set<string>();
+
+function warnAboutNonPlainData(header: unknown, body: unknown): void {
+	const problem = getNonPlainDataProblem(header, body);
+	if (problem && !reportedProblems.has(problem)) {
+		reportedProblems.add(problem);
+		console.warn(problem);
+	}
+}
+
+function throwOnNonPlainData(header: unknown, body: unknown): void {
+	const problem = getNonPlainDataProblem(header, body);
+	if (problem) {
+		throw new Error(problem);
+	}
+}
+
+/**
+ * Sends a channel message and returns its size in bytes, or `0` when unknown (structured
+ * clone) or when it could not be sent. Throws when the message cannot be encoded, for
+ * example because of a circular structure in the buffer encoding.
+ */
+function sendChannelMessage(protocol: IChannelMessagePassingProtocol, header: unknown, body: unknown): number {
+	if (isStructuredCloneProtocol(protocol)) {
+		structuredCloneValidation?.(header, body);
+		try {
+			protocol.send([header, encodeStructuredCloneBody(body)]);
+			return 0;
+		} catch {
+			// Not cloneable, for example because it contains a function, or the other side
+			// is gone. Send this message with the buffer encoding instead, which drops
+			// functions like before.
+		}
+		const message = encodeBufferMessage(header, body);
+		try {
+			protocol.send(toExactBytes(message.buffer));
+			return message.byteLength;
+		} catch {
+			// the other side is gone
+			return 0;
+		}
+	}
+
+	const message = encodeBufferMessage(header, body);
+	try {
+		protocol.send(message);
+		return message.byteLength;
+	} catch {
+		// the other side is gone
+		return 0;
+	}
+}
+
+/**
+ * Calls `onMessage` with the header and a function that decodes the body, so that the
+ * body of messages that are not handled is never decoded.
+ */
+function readChannelMessage(message: VSBuffer | StructuredCloneMessage, onMessage: (header: any, readBody: () => any, messageLength: number) => void): void {
+	if (message instanceof VSBuffer || message instanceof Uint8Array) {
+		const buffer = message instanceof VSBuffer ? message : VSBuffer.wrap(message);
+		const reader = new BufferReader(buffer);
+		const header = deserialize(reader);
+		onMessage(header, () => deserialize(reader), buffer.byteLength);
+	} else {
+		const [header, body] = message;
+		onMessage(header, () => decodeStructuredCloneBody(body), 0);
+	}
+}
+
+function sendHandshake(protocol: IChannelMessagePassingProtocol, ctx: unknown): void {
+	if (isStructuredCloneProtocol(protocol)) {
+		protocol.send([ctx, undefined]);
+	} else {
+		const writer = new BufferWriter();
+		try {
+			serialize(writer, ctx);
+			protocol.send(writer.buffer);
+		} finally {
+			writer.dispose();
+		}
+	}
+}
+
+function readHandshake(message: VSBuffer | StructuredCloneMessage): unknown {
+	if (message instanceof VSBuffer || message instanceof Uint8Array) {
+		return deserialize(new BufferReader(message instanceof VSBuffer ? message : VSBuffer.wrap(message)));
+	}
+	return message[0];
+}
+
 interface PendingRequest {
 	request: IRawPromiseRequest | IRawEventListenRequest;
 	timeoutTimer: Timeout;
@@ -339,8 +688,8 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 	// They will timeout after `timeoutDelay`.
 	private pendingRequests = new Map<string, PendingRequest[]>();
 
-	constructor(private protocol: IMessagePassingProtocol, private ctx: TContext, private logger: IIPCLogger | null = null, private timeoutDelay = 1000) {
-		this.protocolListener = this.protocol.onMessage(msg => this.onRawMessage(msg));
+	constructor(private protocol: IChannelMessagePassingProtocol, private ctx: TContext, private logger: IIPCLogger | null = null, private timeoutDelay = 1000) {
+		this.protocolListener = (this.protocol.onMessage as Event<VSBuffer | StructuredCloneMessage>)(message => readChannelMessage(message, (header, readBody, messageLength) => this.onMessage(header, readBody, messageLength)));
 		this.sendResponse({ type: ResponseType.Initialize });
 	}
 
@@ -371,29 +720,10 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 	}
 
 	private send(header: unknown, body: any = undefined): number {
-		const writer = new BufferWriter();
-		try {
-			serialize(writer, header);
-			serialize(writer, body);
-			return this.sendBuffer(writer.buffer);
-		} finally {
-			writer.dispose();
-		}
+		return sendChannelMessage(this.protocol, header, body);
 	}
 
-	private sendBuffer(message: VSBuffer): number {
-		try {
-			this.protocol.send(message);
-			return message.byteLength;
-		} catch (err) {
-			// noop
-			return 0;
-		}
-	}
-
-	private onRawMessage(message: VSBuffer): void {
-		const reader = new BufferReader(message);
-		const header = deserialize(reader);
+	private onMessage(header: any, readBody: () => any, messageLength: number): void {
 		const type = header[0] as RequestType;
 
 		// An `IPCClient` attaches a `ChannelServer` and a `ChannelClient` to the
@@ -401,20 +731,20 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 		// client. Only decode the body of messages handled here.
 		switch (type) {
 			case RequestType.Promise: {
-				const body = deserialize(reader);
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
+				const body = readBody();
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
 				return this.onPromise({ type, id: header[1], channelName: header[2], name: header[3], arg: body });
 			}
 			case RequestType.EventListen: {
-				const body = deserialize(reader);
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
+				const body = readBody();
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
 				return this.onEventListen({ type, id: header[1], channelName: header[2], name: header[3], arg: body });
 			}
 			case RequestType.PromiseCancel:
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
 				return this.disposeActiveRequest({ type, id: header[1] });
 			case RequestType.EventDispose:
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
 				return this.disposeActiveRequest({ type, id: header[1] });
 		}
 	}
@@ -558,8 +888,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
 	private readonly _onDidInitialize = new Emitter<void>();
 	readonly onDidInitialize = this._onDidInitialize.event;
 
-	constructor(private protocol: IMessagePassingProtocol, logger: IIPCLogger | null = null) {
-		this.protocolListener = this.protocol.onMessage(msg => this.onBuffer(msg));
+	constructor(private protocol: IChannelMessagePassingProtocol, logger: IIPCLogger | null = null) {
+		this.protocolListener = (this.protocol.onMessage as Event<VSBuffer | StructuredCloneMessage>)(message => readChannelMessage(message, (header, readBody, messageLength) => this.onMessage(header, readBody, messageLength)));
 		this.logger = logger;
 	}
 
@@ -736,29 +1066,10 @@ export class ChannelClient implements IChannelClient, IDisposable {
 	}
 
 	private send(header: unknown, body: any = undefined): number {
-		const writer = new BufferWriter();
-		try {
-			serialize(writer, header);
-			serialize(writer, body);
-			return this.sendBuffer(writer.buffer);
-		} finally {
-			writer.dispose();
-		}
+		return sendChannelMessage(this.protocol, header, body);
 	}
 
-	private sendBuffer(message: VSBuffer): number {
-		try {
-			this.protocol.send(message);
-			return message.byteLength;
-		} catch (err) {
-			// noop
-			return 0;
-		}
-	}
-
-	private onBuffer(message: VSBuffer): void {
-		const reader = new BufferReader(message);
-		const header = deserialize(reader);
+	private onMessage(header: any, readBody: () => any, messageLength: number): void {
 		const type: ResponseType = header[0];
 
 		// An `IPCClient` attaches a `ChannelClient` and a `ChannelServer` to the
@@ -766,15 +1077,15 @@ export class ChannelClient implements IChannelClient, IDisposable {
 		// server. Only decode the body of messages handled here.
 		switch (type) {
 			case ResponseType.Initialize:
-				this.logger?.logIncoming(message.byteLength, 0, RequestInitiator.LocalSide, responseTypeToStr(type));
+				this.logger?.logIncoming(messageLength, 0, RequestInitiator.LocalSide, responseTypeToStr(type));
 				return this.onResponse({ type: header[0] });
 
 			case ResponseType.PromiseSuccess:
 			case ResponseType.PromiseError:
 			case ResponseType.EventFire:
 			case ResponseType.PromiseErrorObj: {
-				const body = deserialize(reader);
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.LocalSide, responseTypeToStr(type), body);
+				const body = readBody();
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.LocalSide, responseTypeToStr(type), body);
 				return this.onResponse({ type: header[0], id: header[1], data: body });
 			}
 		}
@@ -818,7 +1129,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
 }
 
 export interface ClientConnectionEvent {
-	protocol: IMessagePassingProtocol;
+	protocol: IChannelMessagePassingProtocol;
 	readonly onDidClientDisconnect: Event<void>;
 }
 
@@ -856,13 +1167,12 @@ export class IPCServer<TContext = string> implements IChannelServer<TContext>, I
 
 	constructor(onDidClientConnect: Event<ClientConnectionEvent>, ipcLogger?: IIPCLogger | null, timeoutDelay?: number) {
 		this.disposables.add(onDidClientConnect(({ protocol, onDidClientDisconnect }) => {
-			const onFirstMessage = Event.once(protocol.onMessage);
+			const onFirstMessage = Event.once(protocol.onMessage as Event<VSBuffer | StructuredCloneMessage>);
 
 			const connectionDisposables = new DisposableStore();
 
 			const onFirstMessageDisposable = onFirstMessage(msg => {
-				const reader = new BufferReader(msg);
-				const ctx = deserialize(reader) as TContext;
+				const ctx = readHandshake(msg) as TContext;
 
 				const channelServer = new ChannelServer(protocol, ctx, ipcLogger, timeoutDelay);
 				const channelClient = new ChannelClient(protocol, ipcLogger);
@@ -1027,14 +1337,8 @@ export class IPCClient<TContext = string> implements IChannelClient, IChannelSer
 	private channelClient: ChannelClient;
 	private channelServer: ChannelServer<TContext>;
 
-	constructor(protocol: IMessagePassingProtocol, ctx: TContext, ipcLogger: IIPCLogger | null = null) {
-		const writer = new BufferWriter();
-		try {
-			serialize(writer, ctx);
-			protocol.send(writer.buffer);
-		} finally {
-			writer.dispose();
-		}
+	constructor(protocol: IChannelMessagePassingProtocol, ctx: TContext, ipcLogger: IIPCLogger | null = null) {
+		sendHandshake(protocol, ctx);
 
 		this.channelClient = new ChannelClient(protocol, ipcLogger);
 		this.channelServer = new ChannelServer(protocol, ctx, ipcLogger);
