@@ -23,7 +23,7 @@ import { URI } from '../../base/common/uri.js';
 import { generateUuid } from '../../base/common/uuid.js';
 import { registerContextMenuListener } from '../../base/parts/contextmenu/electron-main/contextmenu.js';
 import { getDelayedChannel, ProxyChannel, StaticRouter } from '../../base/parts/ipc/common/ipc.js';
-import { Server as ElectronIPCServer } from '../../base/parts/ipc/electron-main/ipc.electron.js';
+import { Server as ElectronIPCServer, StructuredCloneServer as ElectronStructuredCloneIPCServer } from '../../base/parts/ipc/electron-main/ipc.electron.js';
 import { Client as MessagePortClient } from '../../base/parts/ipc/electron-main/ipc.mp.js';
 import { Server as NodeIPCServer } from '../../base/parts/ipc/node/ipc.net.js';
 import { IProxyAuthService, ProxyAuthService } from '../../platform/native/electron-main/auth.js';
@@ -112,6 +112,10 @@ import { hasWorkspaceFileExtension } from '../../platform/workspace/common/works
 import { IWorkspacesService } from '../../platform/workspaces/common/workspaces.js';
 import { IWorkspacesHistoryMainService, WorkspacesHistoryMainService } from '../../platform/workspaces/electron-main/workspacesHistoryMainService.js';
 import { WorkspacesMainService } from '../../platform/workspaces/electron-main/workspacesMainService.js';
+import { IWorkspacesMainService, toStructuredCloneWorkspacesService } from '../../platform/workspaces/common/workspacesIpc.js';
+import { toStructuredCloneNativeHostService } from '../../platform/native/electron-main/nativeHostStructuredClone.js';
+import { toStructuredCloneWebContentExtractorService } from '../../platform/webContentExtractor/common/webContentExtractorIpc.js';
+import { UserDataProfilesChannel } from '../../platform/userDataProfile/common/userDataProfileIpc.js';
 import { IWorkspacesManagementMainService, WorkspacesManagementMainService } from '../../platform/workspaces/electron-main/workspacesManagementMainService.js';
 import { IPolicyService } from '../../platform/policy/common/policy.js';
 import { INativeManagedSettingsService, IFileManagedSettingsService } from '../../platform/policy/common/copilotManagedSettings.js';
@@ -732,6 +736,8 @@ export class CodeApplication extends Disposable {
 
 		// Main process server (electron IPC based)
 		const mainProcessElectronServer = new ElectronIPCServer();
+		// Main process server for channels that send structured-cloneable data
+		const mainProcessElectronStructuredCloneServer = new ElectronStructuredCloneIPCServer();
 		Event.once(this.lifecycleMainService.onWillShutdown)(e => {
 			if (e.reason === ShutdownReason.KILL) {
 				// When we go down abnormally, make sure to free up
@@ -740,6 +746,7 @@ export class CodeApplication extends Disposable {
 				// is special in that it does not orderly shutdown
 				// windows.
 				mainProcessElectronServer.dispose();
+				mainProcessElectronStructuredCloneServer.dispose();
 			}
 		});
 
@@ -787,12 +794,12 @@ export class CodeApplication extends Disposable {
 
 		// Init Channels
 		mark('code/willInitChannels');
-		appInstantiationService.invokeFunction(accessor => this.initChannels(accessor, mainProcessElectronServer, sharedProcessClient));
+		appInstantiationService.invokeFunction(accessor => this.initChannels(accessor, mainProcessElectronServer, mainProcessElectronStructuredCloneServer, sharedProcessClient));
 		mark('code/didInitChannels');
 
 		// Setup Protocol URL Handlers
 		mark('code/willSetupProtocolUrlHandlers');
-		const initialProtocolUrls = await appInstantiationService.invokeFunction(accessor => this.setupProtocolUrlHandlers(accessor, mainProcessElectronServer));
+		const initialProtocolUrls = await appInstantiationService.invokeFunction(accessor => this.setupProtocolUrlHandlers(accessor, mainProcessElectronStructuredCloneServer));
 		mark('code/didSetupProtocolUrlHandlers');
 
 		// Signal phase: ready - before opening first window
@@ -812,7 +819,8 @@ export class CodeApplication extends Disposable {
 		// Restart to apply updates while the screen is locked
 		this._register(appInstantiationService.createInstance(UnattendedRestartScheduler, {
 			getWindowReadiness: window => ProxyChannel.toService<IUnattendedRestartReadinessProvider>(
-				mainProcessElectronServer.getChannel(UnattendedRestartChannelName, client => client.ctx === `window:${window.id}`)
+				mainProcessElectronStructuredCloneServer.getChannel(UnattendedRestartChannelName, client => client.ctx === `window:${window.id}`),
+				{ enableMarshalling: false }
 			).canRestartUnattended()
 		}));
 
@@ -853,7 +861,7 @@ export class CodeApplication extends Disposable {
 		}
 	}
 
-	private async setupProtocolUrlHandlers(accessor: ServicesAccessor, mainProcessElectronServer: ElectronIPCServer): Promise<IInitialProtocolUrls | undefined> {
+	private async setupProtocolUrlHandlers(accessor: ServicesAccessor, mainProcessElectronStructuredCloneServer: ElectronStructuredCloneIPCServer): Promise<IInitialProtocolUrls | undefined> {
 		const windowsMainService = this.windowsMainService = accessor.get(IWindowsMainService);
 		const urlService = accessor.get(IURLService);
 		const nativeHostMainService = this.nativeHostMainService = accessor.get(INativeHostMainService);
@@ -878,15 +886,15 @@ export class CodeApplication extends Disposable {
 		}));
 		const activeWindowRouter = new StaticRouter(ctx => activeWindowManager.getActiveClientId().then(id => ctx === id));
 		const urlHandlerRouter = new URLHandlerRouter(activeWindowRouter, this.logService);
-		const urlHandlerChannel = mainProcessElectronServer.getChannel('urlHandler', urlHandlerRouter);
+		const urlHandlerChannel = mainProcessElectronStructuredCloneServer.getChannel('urlHandler', urlHandlerRouter);
 		urlService.registerHandler(new URLHandlerChannelClient(urlHandlerChannel));
 
-		const remoteResourceChannel = new Lazy(() => mainProcessElectronServer.getChannel(
+		const remoteResourceChannel = new Lazy(() => mainProcessElectronStructuredCloneServer.getChannel(
 			NODE_REMOTE_RESOURCE_CHANNEL_NAME,
 			new NodeRemoteResourceRouter(),
 		));
 		protocolMainService.registerManagedRemoteResourceProtocol(
-			url => remoteResourceChannel.value.call<NodeRemoteResourceResponse>(NODE_REMOTE_RESOURCE_IPC_METHOD_NAME, [url])
+			url => remoteResourceChannel.value.call<NodeRemoteResourceResponse>(NODE_REMOTE_RESOURCE_IPC_METHOD_NAME, [url.toString()])
 		);
 
 		const initialProtocolUrls = await this.resolveInitialProtocolUrls(windowsMainService, dialogMainService);
@@ -1391,7 +1399,7 @@ export class CodeApplication extends Disposable {
 		return this.mainInstantiationService.createChild(services);
 	}
 
-	private initChannels(accessor: ServicesAccessor, mainProcessElectronServer: ElectronIPCServer, sharedProcessClient: Promise<MessagePortClient>): void {
+	private initChannels(accessor: ServicesAccessor, mainProcessElectronServer: ElectronIPCServer, mainProcessElectronStructuredCloneServer: ElectronStructuredCloneIPCServer, sharedProcessClient: Promise<MessagePortClient>): void {
 
 		// Channels registered to node.js are exposed to second instances
 		// launching because that is the only way the second instance
@@ -1400,22 +1408,31 @@ export class CodeApplication extends Disposable {
 
 		const disposables = this._register(new DisposableStore());
 
-		const launchChannel = ProxyChannel.fromService(accessor.get(ILaunchMainService), disposables, { disableMarshalling: true });
+		// Windows reach most channels over the structured-clone connection. Services there
+		// convert what they send and receive explicitly, so they run with `enableMarshalling: false`.
+		const registerStructuredCloneService = (channelName: string, service: unknown, options?: ProxyChannel.ICreateServiceChannelOptions) => {
+			mainProcessElectronStructuredCloneServer.registerChannel(channelName, ProxyChannel.fromService(service, disposables, { ...options, enableMarshalling: false }));
+		};
+
+		const launchChannel = ProxyChannel.fromService(accessor.get(ILaunchMainService), disposables, { enableMarshalling: false });
 		this.mainProcessNodeIpcServer.registerChannel('launch', launchChannel);
 
-		const diagnosticsChannel = ProxyChannel.fromService(accessor.get(IDiagnosticsMainService), disposables, { disableMarshalling: true });
+		const diagnosticsChannel = ProxyChannel.fromService(accessor.get(IDiagnosticsMainService), disposables, { enableMarshalling: false });
 		this.mainProcessNodeIpcServer.registerChannel('diagnostics', diagnosticsChannel);
 
 		// Policies (main & shared process)
 		const policyChannel = disposables.add(new PolicyChannel(accessor.get(IPolicyService)));
 		mainProcessElectronServer.registerChannel('policy', policyChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('policy', policyChannel);
 		sharedProcessClient.then(client => client.registerChannel('policy', policyChannel));
 
 		const nativeManagedSettingsChannel = disposables.add(new NativeManagedSettingsChannel(accessor.get(INativeManagedSettingsService)));
 		mainProcessElectronServer.registerChannel('nativeManagedSettings', nativeManagedSettingsChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('nativeManagedSettings', nativeManagedSettingsChannel);
 
 		const fileManagedSettingsChannel = disposables.add(new FileManagedSettingsChannel(accessor.get(IFileManagedSettingsService)));
 		mainProcessElectronServer.registerChannel('fileManagedSettings', fileManagedSettingsChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('fileManagedSettings', fileManagedSettingsChannel);
 
 		// Local Files
 		const diskFileSystemProvider = this.fileService.getProvider(Schemas.file);
@@ -1423,16 +1440,20 @@ export class CodeApplication extends Disposable {
 		const fileSystemProviderChannel = disposables.add(new DiskFileSystemProviderChannel(diskFileSystemProvider, this.logService, this.environmentMainService));
 		mainProcessElectronServer.registerChannel(LOCAL_FILE_SYSTEM_CHANNEL_NAME, fileSystemProviderChannel);
 		sharedProcessClient.then(client => client.registerChannel(LOCAL_FILE_SYSTEM_CHANNEL_NAME, fileSystemProviderChannel));
+		const structuredCloneFileSystemProviderChannel = disposables.add(new DiskFileSystemProviderChannel(diskFileSystemProvider, this.logService, this.environmentMainService, true));
+		mainProcessElectronStructuredCloneServer.registerChannel(LOCAL_FILE_SYSTEM_CHANNEL_NAME, structuredCloneFileSystemProviderChannel);
 
 		// User Data Profiles
-		const userDataProfilesService = ProxyChannel.fromService(accessor.get(IUserDataProfilesMainService), disposables);
-		mainProcessElectronServer.registerChannel('userDataProfiles', userDataProfilesService);
-		sharedProcessClient.then(client => client.registerChannel('userDataProfiles', userDataProfilesService));
+		const userDataProfilesChannel = new UserDataProfilesChannel(accessor.get(IUserDataProfilesMainService));
+		mainProcessElectronServer.registerChannel('userDataProfiles', userDataProfilesChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('userDataProfiles', userDataProfilesChannel);
+		sharedProcessClient.then(client => client.registerChannel('userDataProfiles', userDataProfilesChannel));
 
 		// Update
 		const updateService = accessor.get(IUpdateService);
 		const updateChannel = new UpdateChannel(updateService);
 		mainProcessElectronServer.registerChannel('update', updateChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('update', updateChannel);
 
 		// Show a native "no updates available" dialog from the main process only in windowless macOS case.
 		this._register(new NotAvailableUpdateDialog(updateService, accessor.get(IDialogMainService), accessor.get(IWindowsMainService)));
@@ -1440,37 +1461,45 @@ export class CodeApplication extends Disposable {
 		// Metered Connection
 		const meteredConnectionChannel = new MeteredConnectionChannel(accessor.get(IMeteredConnectionService) as MeteredConnectionMainService);
 		mainProcessElectronServer.registerChannel(METERED_CONNECTION_CHANNEL, meteredConnectionChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel(METERED_CONNECTION_CHANNEL, meteredConnectionChannel);
 		sharedProcessClient.then(client => client.registerChannel(METERED_CONNECTION_CHANNEL, meteredConnectionChannel));
 
 		// Process
-		const processChannel = ProxyChannel.fromService(new ProcessMainService(this.logService, accessor.get(IDiagnosticsService), accessor.get(IDiagnosticsMainService)), disposables);
+		const processMainService = new ProcessMainService(this.logService, accessor.get(IDiagnosticsService), accessor.get(IDiagnosticsMainService));
+		const processChannel = ProxyChannel.fromService(processMainService, disposables);
 		mainProcessElectronServer.registerChannel('process', processChannel);
+		registerStructuredCloneService('process', processMainService);
 
 		// Encryption
 		const encryptionChannel = ProxyChannel.fromService(accessor.get(IEncryptionMainService), disposables);
 		mainProcessElectronServer.registerChannel('encryption', encryptionChannel);
+		registerStructuredCloneService('encryption', accessor.get(IEncryptionMainService));
 
 		// Browser View
 		const browserViewChannel = ProxyChannel.fromService(accessor.get(IBrowserViewMainService), disposables, { unbufferedEvents: ['onDidCreateBrowserView'] });
 		mainProcessElectronServer.registerChannel(ipcBrowserViewChannelName, browserViewChannel);
 		sharedProcessClient.then(client => client.registerChannel(ipcBrowserViewChannelName, browserViewChannel));
+		registerStructuredCloneService(ipcBrowserViewChannelName, accessor.get(IBrowserViewMainService), { unbufferedEvents: ['onDidCreateBrowserView'] });
 
 		// Browser View Group
 		const browserViewGroupChannel = ProxyChannel.fromService(accessor.get(IBrowserViewGroupMainService), disposables);
 		mainProcessElectronServer.registerChannel(ipcBrowserViewGroupChannelName, browserViewGroupChannel);
 		sharedProcessClient.then(client => client.registerChannel(ipcBrowserViewGroupChannelName, browserViewGroupChannel));
+		registerStructuredCloneService(ipcBrowserViewGroupChannelName, accessor.get(IBrowserViewGroupMainService));
 
 		// Signing
 		const signChannel = ProxyChannel.fromService(accessor.get(ISignService), disposables);
 		mainProcessElectronServer.registerChannel('sign', signChannel);
+		registerStructuredCloneService('sign', accessor.get(ISignService));
 
 		// Keyboard Layout
 		const keyboardLayoutChannel = ProxyChannel.fromService(accessor.get(IKeyboardLayoutMainService), disposables);
 		mainProcessElectronServer.registerChannel('keyboardLayout', keyboardLayoutChannel);
+		registerStructuredCloneService('keyboardLayout', accessor.get(IKeyboardLayoutMainService));
 
 		// Native host (main & shared process)
 		this.nativeHostMainService = accessor.get(INativeHostMainService);
-		const nativeHostChannel = ProxyChannel.fromService(this.nativeHostMainService, disposables, {
+		const nativeHostChannelOptions: ProxyChannel.ICreateServiceChannelOptions = {
 			unbufferedEvents: [
 				// This event has main-process consumers but no IPC consumer, so its buffer would never drain.
 				'onDidBlurMainWindow',
@@ -1478,36 +1507,49 @@ export class CodeApplication extends Disposable {
 				'onDidChangeGPUCompositing',
 				'onDidProgressZipFile'
 			]
-		});
+		};
+		const nativeHostChannel = ProxyChannel.fromService(this.nativeHostMainService, disposables, nativeHostChannelOptions);
 		mainProcessElectronServer.registerChannel('nativeHost', nativeHostChannel);
 		sharedProcessClient.then(client => client.registerChannel('nativeHost', nativeHostChannel));
+		registerStructuredCloneService('nativeHost', toStructuredCloneNativeHostService(this.nativeHostMainService), nativeHostChannelOptions);
 
 		const tryoutHandoff = disposables.add(accessor.get(IInstantiationService).createInstance(OnboardingTryoutHandoff));
 		mainProcessElectronServer.registerChannel(ONBOARDING_TRYOUT_CHANNEL, ProxyChannel.fromService(tryoutHandoff, disposables));
+		registerStructuredCloneService(ONBOARDING_TRYOUT_CHANNEL, tryoutHandoff);
 
 		// Web Content Extractor
 		const webContentExtractorChannel = ProxyChannel.fromService(accessor.get(IWebContentExtractorService), disposables);
 		mainProcessElectronServer.registerChannel('webContentExtractor', webContentExtractorChannel);
+		registerStructuredCloneService('webContentExtractor', toStructuredCloneWebContentExtractorService(accessor.get(IWebContentExtractorService)));
 
 		// Workspaces
 		const workspacesChannel = ProxyChannel.fromService(accessor.get(IWorkspacesService), disposables);
 		mainProcessElectronServer.registerChannel('workspaces', workspacesChannel);
+		registerStructuredCloneService('workspaces', toStructuredCloneWorkspacesService(accessor.get(IWorkspacesService) as unknown as IWorkspacesMainService /* main registers `WorkspacesMainService` for it */, this.logService));
 
 		// Menubar
 		const menubarChannel = ProxyChannel.fromService(accessor.get(IMenubarMainService), disposables);
 		mainProcessElectronServer.registerChannel('menubar', menubarChannel);
+		registerStructuredCloneService('menubar', accessor.get(IMenubarMainService));
 
 		// URL handling
-		const urlChannel = ProxyChannel.fromService(accessor.get(IURLService), disposables);
+		const urlService = accessor.get(IURLService);
+		const urlChannel = ProxyChannel.fromService(urlService, disposables);
 		mainProcessElectronServer.registerChannel('url', urlChannel);
+		registerStructuredCloneService('url', ProxyChannel.withOverrides(urlService, {
+			// Windows send the URL as a string
+			open: (url: string, options?: IOpenURLOptions) => urlService.open(URI.parse(url), options)
+		}));
 
 		// Webview Manager
 		const webviewChannel = ProxyChannel.fromService(accessor.get(IWebviewManagerService), disposables);
 		mainProcessElectronServer.registerChannel('webview', webviewChannel);
+		registerStructuredCloneService('webview', accessor.get(IWebviewManagerService));
 
 		// Storage (main & shared process)
 		const storageChannel = disposables.add((new StorageDatabaseChannel(this.logService, accessor.get(IStorageMainService))));
 		mainProcessElectronServer.registerChannel('storage', storageChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('storage', storageChannel);
 		sharedProcessClient.then(client => client.registerChannel('storage', storageChannel));
 
 		// Profile Storage Changes Listener (shared process)
@@ -1521,33 +1563,40 @@ export class CodeApplication extends Disposable {
 		// External Terminal
 		const externalTerminalChannel = ProxyChannel.fromService(accessor.get(IExternalTerminalMainService), disposables);
 		mainProcessElectronServer.registerChannel('externalTerminal', externalTerminalChannel);
+		registerStructuredCloneService('externalTerminal', accessor.get(IExternalTerminalMainService));
 
 		// Sandbox Helper
 		const sandboxHelperChannel = ProxyChannel.fromService(accessor.get(ISandboxHelperMainService), disposables);
 		mainProcessElectronServer.registerChannel('sandboxHelper', sandboxHelperChannel);
+		registerStructuredCloneService('sandboxHelper', accessor.get(ISandboxHelperMainService));
 
 		// MCP
 		const mcpDiscoveryChannel = ProxyChannel.fromService(accessor.get(INativeMcpDiscoveryHelperService), disposables);
 		mainProcessElectronServer.registerChannel(NativeMcpDiscoveryHelperChannelName, mcpDiscoveryChannel);
+		registerStructuredCloneService(NativeMcpDiscoveryHelperChannelName, accessor.get(INativeMcpDiscoveryHelperService));
 		const mcpGatewayChannel = this._register(new McpGatewayChannel(mainProcessElectronServer, accessor.get(IMcpGatewayService), accessor.get(ILoggerMainService)));
 		mainProcessElectronServer.registerChannel(McpGatewayChannelName, mcpGatewayChannel);
 
 		// Logger
 		const loggerChannel = this._register(new LoggerChannel(accessor.get(ILoggerMainService)));
 		mainProcessElectronServer.registerChannel('logger', loggerChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('logger', loggerChannel);
 		sharedProcessClient.then(client => client.registerChannel('logger', loggerChannel));
 
 		// Extension Host Debug Broadcasting
 		const electronExtensionHostDebugBroadcastChannel = new ElectronExtensionHostDebugBroadcastChannel(accessor.get(IWindowsMainService));
 		mainProcessElectronServer.registerChannel('extensionhostdebugservice', electronExtensionHostDebugBroadcastChannel);
+		mainProcessElectronStructuredCloneServer.registerChannel('extensionhostdebugservice', electronExtensionHostDebugBroadcastChannel);
 
 		// Extension Host Starter
 		const extensionHostStarterChannel = ProxyChannel.fromService(accessor.get(IExtensionHostStarter), disposables);
 		mainProcessElectronServer.registerChannel(ipcExtensionHostStarterChannelName, extensionHostStarterChannel);
+		registerStructuredCloneService(ipcExtensionHostStarterChannelName, accessor.get(IExtensionHostStarter));
 
 		// Utility Process Worker
 		const utilityProcessWorkerChannel = ProxyChannel.fromService(accessor.get(IUtilityProcessWorkerMainService), disposables);
 		mainProcessElectronServer.registerChannel(ipcUtilityProcessWorkerChannelName, utilityProcessWorkerChannel);
+		registerStructuredCloneService(ipcUtilityProcessWorkerChannelName, accessor.get(IUtilityProcessWorkerMainService));
 	}
 
 	private async openFirstWindow(accessor: ServicesAccessor, initialProtocolUrls: IInitialProtocolUrls | undefined): Promise<ICodeWindow[]> {

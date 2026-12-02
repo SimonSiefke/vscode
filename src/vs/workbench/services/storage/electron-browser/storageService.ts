@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
+import { IMainProcessService, toStructuredCloneRemoteService } from '../../../../platform/ipc/common/mainProcessService.js';
 import { IStorage, Storage, MigratingStorage } from '../../../../base/parts/storage/common/storage.js';
 import { RemoteStorageService } from '../../../../platform/storage/common/storageService.js';
 import { FallbackApplicationStorageDatabaseClient, ApplicationSharedStorageDatabaseClient } from '../../../../platform/storage/common/storageIpc.js';
@@ -22,7 +22,7 @@ export class NativeWorkbenchStorageService extends RemoteStorageService {
 		mainProcessService: IMainProcessService,
 		private readonly workbenchEnvironmentService: IWorkbenchEnvironmentService,
 	) {
-		super(workspace, { currentProfile: userDataProfileService.currentProfile, defaultProfile: userDataProfilesService.defaultProfile }, mainProcessService, workbenchEnvironmentService);
+		super(workspace, { currentProfile: userDataProfileService.currentProfile, defaultProfile: userDataProfilesService.defaultProfile }, toStructuredCloneRemoteService(mainProcessService), workbenchEnvironmentService);
 
 		this.registerListeners();
 	}

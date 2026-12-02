@@ -175,8 +175,8 @@ export class BrowserViewWorkbenchService extends Disposable implements IBrowserV
 		@IUnattendedRestartService unattendedRestartService: IUnattendedRestartService,
 	) {
 		super();
-		const channel = mainProcessService.getChannel(ipcBrowserViewChannelName);
-		this._browserViewService = ProxyChannel.toService<IBrowserViewService>(channel);
+		const channel = mainProcessService.getStructuredCloneChannel(ipcBrowserViewChannelName);
+		this._browserViewService = ProxyChannel.toService<IBrowserViewService>(channel, { enableMarshalling: false });
 		this._mainWindowId = mainWindow.vscodeWindowId;
 
 		// A restart reloads every live page, which loses its state (e.g. form input or an ephemeral login)

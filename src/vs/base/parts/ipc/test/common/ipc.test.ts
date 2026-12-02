@@ -12,7 +12,7 @@ import { Emitter, Event } from '../../../../common/event.js';
 import { DisposableStore } from '../../../../common/lifecycle.js';
 import { isEqual } from '../../../../common/resources.js';
 import { URI } from '../../../../common/uri.js';
-import { BufferReader, BufferWriter, ChannelClient, ChannelServer, ClientConnectionEvent, deserialize, getDelayedChannel, IChannel, IMessagePassingProtocol, IPCClient, IPCServer, IServerChannel, ProxyChannel, serialize } from '../../common/ipc.js';
+import { BufferReader, BufferWriter, ChannelClient, ChannelServer, ClientConnectionEvent, deserialize, getDelayedChannel, IChannel, IMessagePassingProtocol, IPCClient, IPCServer, IServerChannel, IStructuredCloneMessagePassingProtocol, ProxyChannel, serialize, StructuredCloneMessage, toStructuredCloneBytes } from '../../common/ipc.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../test/common/utils.js';
 
 class QueueProtocol implements IMessagePassingProtocol {
@@ -95,6 +95,37 @@ class TestIPCServer extends IPCServer<string> {
 
 		return client;
 	}
+}
+
+class StructuredCloneQueueProtocol implements IStructuredCloneMessagePassingProtocol {
+
+	readonly structuredClone = true;
+
+	private readonly _onMessage = new Emitter<StructuredCloneMessage>();
+	readonly onMessage = this._onMessage.event;
+	other!: StructuredCloneQueueProtocol;
+	readonly sent: StructuredCloneMessage[] = [];
+
+	send(message: StructuredCloneMessage): void {
+		this.sent.push(message);
+		// Clone synchronously like Electron IPC and message ports do, so that a value
+		// that cannot be cloned throws here, and deliver asynchronously
+		const clone = structuredClone(message);
+		queueMicrotask(() => this.other._onMessage.fire(clone));
+	}
+
+	dispose(): void {
+		this._onMessage.dispose();
+	}
+}
+
+function createStructuredCloneProtocolPair(): [StructuredCloneQueueProtocol, StructuredCloneQueueProtocol] {
+	const one = new StructuredCloneQueueProtocol();
+	const other = new StructuredCloneQueueProtocol();
+	one.other = other;
+	other.other = one;
+
+	return [one, other];
 }
 
 const TestChannelId = 'testchannel';
@@ -247,6 +278,59 @@ suite('Base IPC', function () {
 
 		assert.strictEqual(b1, b2);
 		assert.strictEqual(b3, b4);
+	});
+
+	suite('ignored messages', function () {
+
+		/**
+		 * A message whose body cannot be decoded (an object whose JSON is
+		 * invalid), so decoding it throws.
+		 */
+		function createMessageWithUndecodableBody(header: unknown): VSBuffer {
+			const writer = new BufferWriter();
+			serialize(writer, header);
+			writer.write(VSBuffer.wrap(Uint8Array.of(5 /* DataType.Object */, 1 /* length */, '{'.charCodeAt(0))));
+			const message = writer.buffer;
+			writer.dispose();
+			return message;
+		}
+
+		function createProtocol() {
+			const errors: unknown[] = [];
+			const onMessage = store.add(new Emitter<VSBuffer>({ onListenerError: error => errors.push(error) }));
+			const protocol: IMessagePassingProtocol = { onMessage: onMessage.event, send: () => { } };
+			return { errors, protocol, receive: (message: VSBuffer) => onMessage.fire(message) };
+		}
+
+		test('channel server does not decode the body of responses', function () {
+			const { errors, protocol, receive } = createProtocol();
+			store.add(new ChannelServer(protocol, 'ctx'));
+
+			receive(createMessageWithUndecodableBody([201 /* ResponseType.PromiseSuccess */, 1]));
+			receive(createMessageWithUndecodableBody([204 /* ResponseType.EventFire */, 2]));
+
+			assert.deepStrictEqual(errors, []);
+		});
+
+		test('channel client does not decode the body of requests', function () {
+			const { errors, protocol, receive } = createProtocol();
+			store.add(new ChannelClient(protocol));
+
+			receive(createMessageWithUndecodableBody([100 /* RequestType.Promise */, 1, 'channel', 'command']));
+			receive(createMessageWithUndecodableBody([102 /* RequestType.EventListen */, 2, 'channel', 'event']));
+
+			assert.deepStrictEqual(errors, []);
+		});
+
+		test('the handled side still decodes the body', function () {
+			const { errors, protocol, receive } = createProtocol();
+			store.add(new ChannelClient(protocol));
+
+			receive(createMessageWithUndecodableBody([201 /* ResponseType.PromiseSuccess */, 1]));
+
+			assert.strictEqual(errors.length, 1);
+			assert.ok(errors[0] instanceof SyntaxError);
+		});
 	});
 
 	suite('one to one', function () {
@@ -688,5 +772,186 @@ suite('Base IPC', function () {
 
 			client2.dispose();
 		});
+	});
+
+	test('ProxyChannel.withOverrides replaces some members and forwards the others', async function () {
+		const onDidChange = store.add(new Emitter<string>());
+		const service = new class {
+			readonly onDidChange = onDidChange.event;
+			private readonly prefix = 'service:';
+			greet(name: string) { return Promise.resolve(this.prefix + name); }
+			count(values: unknown[]) { return Promise.resolve(values.length); }
+		};
+		const view = ProxyChannel.withOverrides(service, {
+			count: (values: string) => service.count(values.split(','))
+		});
+
+		assert.strictEqual(await view.greet('a'), 'service:a', 'methods stay bound to the service');
+		assert.strictEqual(await (view.count as unknown as (values: string) => Promise<number>)('1,2,3'), 3);
+		assert.strictEqual(view.greet, view.greet, 'bound methods are cached');
+
+		const channel = ProxyChannel.fromService(view, store.add(new DisposableStore()), { enableMarshalling: false });
+		const events: string[] = [];
+		store.add(channel.listen<string>(undefined, 'onDidChange')(e => events.push(e)));
+		onDidChange.fire('changed');
+		await timeout(0); // buffered service events flush after a timeout
+		assert.deepStrictEqual(events, ['changed']);
+		assert.strictEqual(await channel.call(undefined, 'count', ['4,5']), 2);
+	});
+
+	suite('structured clone protocol', function () {
+
+		interface IStructuredCloneTestService {
+			readonly onPong: Event<{ readonly message: string }>;
+			ping(message: string): void;
+			call(command: string, arg: unknown): Promise<unknown>;
+		}
+
+		function createChannel(): IServerChannel<string> & { service: IStructuredCloneTestService; neverCompleteToken?: CancellationToken } {
+			const onPong = store.add(new Emitter<{ readonly message: string }>());
+			const channel = {
+				service: {
+					onPong: onPong.event,
+					ping: (message: string) => onPong.fire({ message }),
+					call: async () => undefined
+				},
+				neverCompleteToken: undefined as CancellationToken | undefined,
+				call(ctx: string, command: string, arg: any, token: CancellationToken): Promise<any> {
+					switch (command) {
+						case 'context': return Promise.resolve(ctx);
+						case 'echo': return Promise.resolve(arg);
+						// the handler converts what it receives, for example a URI string to a URI
+						case 'basename': return Promise.resolve(URI.parse(arg).path.split('/').pop());
+						case 'byteLength': return Promise.resolve((arg as Uint8Array).byteLength);
+						case 'error': return Promise.reject(new Error(arg));
+						case 'notCloneable': return Promise.resolve({ fn: () => { } });
+						case 'neverComplete': {
+							channel.neverCompleteToken = token;
+							return new Promise(() => { });
+						}
+					}
+					return Promise.reject(new Error('not implemented'));
+				},
+				listen(_: string, event: string): Event<any> {
+					if (event === 'onPong') {
+						return onPong.event;
+					}
+					throw new Error('not implemented');
+				}
+			};
+			return channel;
+		}
+
+		function createConnection() {
+			const [clientProtocol, serverProtocol] = createStructuredCloneProtocolPair();
+			store.add(clientProtocol);
+			store.add(serverProtocol);
+			const onDidConnect = store.add(new Emitter<ClientConnectionEvent<IStructuredCloneMessagePassingProtocol>>());
+			const onDidClientDisconnect = store.add(new Emitter<void>());
+			const server = store.add(new IPCServer<string>(onDidConnect.event));
+			const channel = createChannel();
+			server.registerChannel(TestChannelId, channel);
+			onDidConnect.fire({ protocol: serverProtocol, onDidClientDisconnect: onDidClientDisconnect.event });
+			const client = store.add(new IPCClient<string>(clientProtocol, 'client1'));
+			const clientChannel = client.getChannel(TestChannelId);
+			return { clientProtocol, serverProtocol, channel, clientChannel, disconnect: () => onDidClientDisconnect.fire() };
+		}
+
+		test('call success and connection context', async function () {
+			const { clientChannel } = createConnection();
+
+			assert.strictEqual(await clientChannel.call('context'), 'client1');
+			assert.deepStrictEqual(await clientChannel.call('echo', { a: [1, 'two', null], b: { c: true } }), { a: [1, 'two', null], b: { c: true } });
+		});
+
+		test('sends messages as they are, without encoding or copying them', async function () {
+			const { clientProtocol, serverProtocol, clientChannel } = createConnection();
+			const arg = { resource: 'file:///a/b.txt', nested: [{ bytes: new Uint8Array([1, 2]) }] };
+
+			const result = await clientChannel.call('echo', arg);
+
+			const request = clientProtocol.sent.find(([header]) => (header as unknown[])[3] === 'echo')!;
+			assert.strictEqual(request[1], arg);
+			const response = serverProtocol.sent.find(([header]) => (header as unknown[])[0] === 201 /* ResponseType.PromiseSuccess */)!;
+			assert.ok(response[1] !== arg, 'the server sends the clone it received');
+			assert.ok((result as typeof arg).nested[0].bytes instanceof Uint8Array);
+			assert.deepStrictEqual(result, arg);
+		});
+
+		test('the caller and the handler convert values such as URIs', async function () {
+			const { clientChannel } = createConnection();
+
+			assert.strictEqual(await clientChannel.call('basename', URI.file('/folder/file.txt').toString()), 'file.txt');
+		});
+
+		test('bytes round trip as Uint8Array', async function () {
+			const { clientChannel } = createConnection();
+
+			assert.strictEqual(await clientChannel.call('byteLength', toStructuredCloneBytes(new Uint8Array(10).subarray(2, 5))), 3);
+			const echoed = await clientChannel.call<Uint8Array>('echo', new Uint8Array([1, 2, 3]));
+			assert.ok(echoed instanceof Uint8Array);
+			assert.deepStrictEqual([...echoed], [1, 2, 3]);
+		});
+
+		test('call error', async function () {
+			const { clientChannel } = createConnection();
+
+			await assert.rejects(clientChannel.call('error', 'nice error'), (error: Error) => error.message === 'nice error');
+		});
+
+		test('an argument that cannot be cloned rejects the call', async function () {
+			const { clientChannel } = createConnection();
+			await clientChannel.call('context'); // initialized
+
+			await assert.rejects(clientChannel.call('echo', { fn: () => { } }), (error: Error) => error.name === 'DataCloneError');
+			assert.strictEqual(await clientChannel.call('context'), 'client1', 'the connection still works');
+		});
+
+		test('a result that cannot be cloned rejects the call', async function () {
+			const { clientChannel } = createConnection();
+
+			await assert.rejects(clientChannel.call('notCloneable'), (error: Error) => error.name === 'DataCloneError');
+		});
+
+		test('cancel call', async function () {
+			const { clientChannel, channel } = createConnection();
+			await clientChannel.call('context'); // initialized
+			const cts = new CancellationTokenSource();
+
+			const result = clientChannel.call('neverComplete', undefined, cts.token);
+			await timeout(0);
+			cts.cancel();
+			cts.dispose();
+
+			await assert.rejects(result, (error: Error) => error.name === 'Canceled');
+			await timeout(0);
+			assert.strictEqual(channel.neverCompleteToken?.isCancellationRequested, true);
+		});
+
+		test('listen to events', async function () {
+			const { clientChannel, channel } = createConnection();
+			const messages: unknown[] = [];
+
+			const listener = clientChannel.listen<{ message: string }>('onPong')(e => messages.push(e));
+			await timeout(0);
+			channel.service.ping('hello');
+			await timeout(0);
+			listener.dispose();
+			channel.service.ping('not received');
+			await timeout(0);
+
+			assert.deepStrictEqual(messages, [{ message: 'hello' }]);
+		});
+	});
+
+	test('toStructuredCloneBytes copies views into a buffer of their own', function () {
+		const exact = new Uint8Array([1, 2, 3]);
+		assert.strictEqual(toStructuredCloneBytes(exact), exact);
+
+		const view = new Uint8Array(1024).subarray(10, 13);
+		const bytes = toStructuredCloneBytes(view);
+		assert.notStrictEqual(bytes, view);
+		assert.strictEqual(bytes.buffer.byteLength, 3);
+		assert.strictEqual(structuredClone(bytes).buffer.byteLength, 3);
 	});
 });

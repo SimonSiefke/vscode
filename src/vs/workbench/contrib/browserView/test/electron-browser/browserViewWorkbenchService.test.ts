@@ -88,7 +88,7 @@ suite('BrowserViewWorkbenchService', () => {
 		const instantiationService = workbenchInstantiationService(undefined, disposables);
 		instantiationService.stub(IWorkspaceTrustManagementService, 'getTrustedUris', () => []);
 		instantiationService.stub(IMainProcessService, upcastPartial<IMainProcessService>({
-			getChannel: () => ({
+			getStructuredCloneChannel: () => ({
 				call: (command, args) => channel.call(undefined, command, args),
 				listen: (event, args) => channel.listen(undefined, event, args),
 			}),

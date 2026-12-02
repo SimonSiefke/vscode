@@ -25,7 +25,7 @@ import { AgentHostAhpJsonlLoggingSettingId, IAgentConnection } from '../../../..
 import { AhpJsonlLogger } from '../../../../../platform/agentHost/common/ahpJsonlLogger.js';
 import { AgentHostClientProxy } from '../../../../../platform/agentHost/browser/agentHostClientProxy.js';
 import { AgentHostClientForwarding } from '../../../../../platform/agentHost/browser/agentHostClientForwarding.js';
-import { AGENT_HOST_CLIENT_FORWARDING_CHANNEL, IAgentHostClientForwardingMainService } from '../../../../../platform/agentHost/common/agentHostClientForwardingMainService.js';
+import { AGENT_HOST_CLIENT_FORWARDING_CHANNEL, IAgentHostClientForwardingMainService, toStructuredCloneAgentHostClientForwardingClient } from '../../../../../platform/agentHost/common/agentHostClientForwardingMainService.js';
 import { DEV_CONTAINER_AGENT_HOST_CHANNEL, DevContainerAgentHostSource, DevContainerConnectFailureCause, DevContainerConnectStage, DevContainerEngine, DevContainerEnvironmentVolumeLookupTimeoutMs, getDevContainerEngines, IDevContainerAgentHostConfig, IDevContainerAgentHostConnectFailure, IDevContainerAgentHostMainService, IDevContainerAgentHostOutput, IDevContainerAgentHostSandboxSupport, IDevContainerAgentHostUserStateReport, IDevContainerEngines, IDevContainerHostFolderContainer, isDevContainerEngineAvailable, isValidDevContainerConnectionName } from '../../../../../platform/agentHost/common/devContainerAgentHost.js';
 import { findDevContainerSample } from '../../../../../platform/agentHost/common/devContainerSamples.js';
 import { devContainerEnvironmentImage, findDevContainerEnvironment, isLocalDevContainerEnvironment } from '../../../../../platform/agentHost/common/devContainerEnvironments.js';
@@ -589,9 +589,10 @@ export class DevContainerAgentHostConnector extends Disposable implements IDevCo
 	) {
 		super();
 		this._mainService = ProxyChannel.toService<IDevContainerAgentHostMainService>(
-			sharedProcessService.getChannel(DEV_CONTAINER_AGENT_HOST_CHANNEL),
+			sharedProcessService.getStructuredCloneChannel(DEV_CONTAINER_AGENT_HOST_CHANNEL),
+			{ enableMarshalling: false }
 		);
-		this._clientForwardingService = ProxyChannel.toService<IAgentHostClientForwardingMainService>(sharedProcessService.getChannel(AGENT_HOST_CLIENT_FORWARDING_CHANNEL));
+		this._clientForwardingService = toStructuredCloneAgentHostClientForwardingClient(ProxyChannel.toService<IAgentHostClientForwardingMainService>(sharedProcessService.getStructuredCloneChannel(AGENT_HOST_CLIENT_FORWARDING_CHANNEL), { enableMarshalling: false }));
 	}
 
 	async isAvailable(workspaceUri: URI): Promise<boolean> {

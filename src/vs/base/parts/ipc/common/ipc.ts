@@ -8,7 +8,7 @@ import { CancelablePromise, createCancelablePromise, timeout } from '../../../co
 import { VSBuffer } from '../../../common/buffer.js';
 import { CancellationToken, CancellationTokenSource } from '../../../common/cancellation.js';
 import { memoize } from '../../../common/decorators.js';
-import { CancellationError, ErrorNoTelemetry } from '../../../common/errors.js';
+import { CancellationError, ErrorNoTelemetry, onUnexpectedError } from '../../../common/errors.js';
 import { Emitter, Event, EventMultiplexer, Relay } from '../../../common/event.js';
 import { createSingleCallFunction } from '../../../common/functional.js';
 import { DisposableStore, dispose, IDisposable, toDisposable } from '../../../common/lifecycle.js';
@@ -103,6 +103,47 @@ export interface IMessagePassingProtocol {
 	 * Wait for the write buffer (if applicable) to become empty.
 	 */
 	drain?(): Promise<void>;
+}
+
+/**
+ * A message of an {@link IStructuredCloneMessagePassingProtocol}.
+ */
+export type StructuredCloneMessage = readonly [header: unknown, body: unknown];
+
+/**
+ * A protocol for transports that structured-clone what they send, such as Electron IPC.
+ * Unlike {@link IMessagePassingProtocol}, channel messages are not encoded into a buffer:
+ * the `[header, body]` pair is sent as it is, and nothing walks it in JavaScript.
+ *
+ * Arguments, results and event data therefore have to be structured-cloneable data.
+ * Nothing is converted on the way: the caller converts what it sends (for example a `URI`
+ * to a string or a `VSBuffer` to a `Uint8Array`) and the receiver converts it back where
+ * it needs to. Class instances arrive as plain objects, and a value that cannot be cloned
+ * (such as a function) fails the request.
+ */
+export interface IStructuredCloneMessagePassingProtocol {
+	readonly structuredClone: true;
+	send(message: StructuredCloneMessage): void;
+	readonly onMessage: Event<StructuredCloneMessage>;
+}
+
+export type IChannelMessagePassingProtocol = IMessagePassingProtocol | IStructuredCloneMessagePassingProtocol;
+
+/**
+ * Returns bytes to send over an {@link IStructuredCloneMessagePassingProtocol}. Structured
+ * cloning copies the whole backing store of a typed array, so a view into a larger buffer
+ * (such as a pooled Node.js `Buffer`) is copied into a buffer of its own first.
+ */
+export function toStructuredCloneBytes(bytes: Uint8Array): Uint8Array {
+	if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+		return bytes;
+	}
+	// not `slice()`, which returns a view for a Node.js `Buffer`
+	return new Uint8Array(bytes);
+}
+
+function isStructuredCloneProtocol(protocol: IChannelMessagePassingProtocol): protocol is IStructuredCloneMessagePassingProtocol {
+	return (protocol as Partial<IStructuredCloneMessagePassingProtocol>).structuredClone === true;
 }
 
 enum State {
@@ -324,9 +365,116 @@ export function deserialize(reader: IReader): any {
 	}
 }
 
+/**
+ * Sends and receives the `[header, body]` messages of channels over a protocol.
+ */
+interface IChannelTransport {
+	/**
+	 * Returns the size of the message in bytes (`0` when unknown or when the other side is
+	 * gone). Throws when the message cannot be encoded or cloned.
+	 */
+	send(header: unknown, body: unknown): number;
+	/**
+	 * Calls `listener` with the header of every message and a function that reads its body,
+	 * so that bodies of messages that are not handled are never decoded.
+	 */
+	onMessage(listener: (header: any, readBody: () => any, messageLength: number) => void): IDisposable;
+}
+
+class BufferChannelTransport implements IChannelTransport {
+
+	constructor(private readonly protocol: IMessagePassingProtocol) { }
+
+	send(header: unknown, body: unknown): number {
+		const writer = new BufferWriter();
+		try {
+			serialize(writer, header);
+			serialize(writer, body);
+			const message = writer.buffer;
+			try {
+				this.protocol.send(message);
+				return message.byteLength;
+			} catch (err) {
+				// the other side is gone
+				return 0;
+			}
+		} finally {
+			writer.dispose();
+		}
+	}
+
+	onMessage(listener: (header: any, readBody: () => any, messageLength: number) => void): IDisposable {
+		return this.protocol.onMessage(message => {
+			const reader = new BufferReader(message);
+			const header = deserialize(reader);
+			listener(header, () => deserialize(reader), message.byteLength);
+		});
+	}
+}
+
+function isDataCloneError(error: unknown): boolean {
+	// Message ports throw a `DataCloneError`, Electron IPC an `Error` with this message
+	return error instanceof Error && (error.name === 'DataCloneError' || /could not be cloned/i.test(error.message));
+}
+
+class StructuredCloneChannelTransport implements IChannelTransport {
+
+	constructor(private readonly protocol: IStructuredCloneMessagePassingProtocol) { }
+
+	send(header: unknown, body: unknown): number {
+		try {
+			this.protocol.send([header, body]);
+		} catch (err) {
+			if (isDataCloneError(err)) {
+				throw err;
+			}
+			// the other side is gone
+		}
+		return 0;
+	}
+
+	onMessage(listener: (header: any, readBody: () => any, messageLength: number) => void): IDisposable {
+		return this.protocol.onMessage(([header, body]) => listener(header, () => body, 0));
+	}
+}
+
+function createChannelTransport(protocol: IChannelMessagePassingProtocol): IChannelTransport {
+	return isStructuredCloneProtocol(protocol) ? new StructuredCloneChannelTransport(protocol) : new BufferChannelTransport(protocol);
+}
+
+function sendHandshake(protocol: IChannelMessagePassingProtocol, ctx: unknown): void {
+	if (isStructuredCloneProtocol(protocol)) {
+		protocol.send([ctx, undefined]);
+		return;
+	}
+	const writer = new BufferWriter();
+	try {
+		serialize(writer, ctx);
+		protocol.send(writer.buffer);
+	} finally {
+		writer.dispose();
+	}
+}
+
+function onHandshake(protocol: IChannelMessagePassingProtocol, listener: (ctx: unknown) => void): IDisposable {
+	if (isStructuredCloneProtocol(protocol)) {
+		return Event.once(protocol.onMessage)(([ctx]) => listener(ctx));
+	}
+	return Event.once(protocol.onMessage)(message => listener(deserialize(new BufferReader(message))));
+}
+
 interface PendingRequest {
 	request: IRawPromiseRequest | IRawEventListenRequest;
 	timeoutTimer: Timeout;
+}
+
+function toRawError(err: unknown): IRawPromiseErrorResponse['data'] {
+	const error = err instanceof Error ? err : new Error(String(err));
+	return {
+		message: error.message,
+		name: error.name,
+		stack: error.stack ? error.stack.split('\n') : undefined
+	};
 }
 
 export class ChannelServer<TContext = string> implements IChannelServer<TContext>, IDisposable {
@@ -339,8 +487,14 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 	// They will timeout after `timeoutDelay`.
 	private pendingRequests = new Map<string, PendingRequest[]>();
 
-	constructor(private protocol: IMessagePassingProtocol, private ctx: TContext, private logger: IIPCLogger | null = null, private timeoutDelay = 1000) {
-		this.protocolListener = this.protocol.onMessage(msg => this.onRawMessage(msg));
+	private readonly transport: IChannelTransport;
+
+	constructor(protocol: IMessagePassingProtocol, ctx: TContext, logger?: IIPCLogger | null, timeoutDelay?: number);
+	constructor(protocol: IStructuredCloneMessagePassingProtocol, ctx: TContext, logger?: IIPCLogger | null, timeoutDelay?: number);
+	constructor(protocol: IChannelMessagePassingProtocol, ctx: TContext, logger?: IIPCLogger | null, timeoutDelay?: number);
+	constructor(protocol: IChannelMessagePassingProtocol, private ctx: TContext, private logger: IIPCLogger | null = null, private timeoutDelay = 1000) {
+		this.transport = createChannelTransport(protocol);
+		this.protocolListener = this.transport.onMessage((header, readBody, messageLength) => this.onMessage(header, readBody, messageLength));
 		this.sendResponse({ type: ResponseType.Initialize });
 	}
 
@@ -363,7 +517,19 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 			case ResponseType.PromiseError:
 			case ResponseType.EventFire:
 			case ResponseType.PromiseErrorObj: {
-				const msgLength = this.send([response.type, response.id], response.data);
+				let msgLength: number;
+				try {
+					msgLength = this.send([response.type, response.id], response.data);
+				} catch (err) {
+					// The data cannot be sent (for example it cannot be cloned). Let
+					// a pending call fail instead of waiting for a reply forever.
+					if (response.type === ResponseType.PromiseSuccess || response.type === ResponseType.PromiseErrorObj) {
+						this.sendResponse({ id: response.id, data: toRawError(err), type: ResponseType.PromiseError });
+					} else {
+						onUnexpectedError(err);
+					}
+					return;
+				}
 				this.logger?.logOutgoing(msgLength, response.id, RequestInitiator.OtherSide, responseTypeToStr(response.type), response.data);
 				return;
 			}
@@ -371,44 +537,31 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 	}
 
 	private send(header: unknown, body: any = undefined): number {
-		const writer = new BufferWriter();
-		try {
-			serialize(writer, header);
-			serialize(writer, body);
-			return this.sendBuffer(writer.buffer);
-		} finally {
-			writer.dispose();
-		}
+		return this.transport.send(header, body);
 	}
 
-	private sendBuffer(message: VSBuffer): number {
-		try {
-			this.protocol.send(message);
-			return message.byteLength;
-		} catch (err) {
-			// noop
-			return 0;
-		}
-	}
-
-	private onRawMessage(message: VSBuffer): void {
-		const reader = new BufferReader(message);
-		const header = deserialize(reader);
-		const body = deserialize(reader);
+	private onMessage(header: any, readBody: () => any, messageLength: number): void {
 		const type = header[0] as RequestType;
 
+		// An `IPCClient` attaches a `ChannelServer` and a `ChannelClient` to the
+		// same protocol, so this also receives every response meant for the
+		// client. Only decode the body of messages handled here.
 		switch (type) {
-			case RequestType.Promise:
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
+			case RequestType.Promise: {
+				const body = readBody();
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
 				return this.onPromise({ type, id: header[1], channelName: header[2], name: header[3], arg: body });
-			case RequestType.EventListen:
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
+			}
+			case RequestType.EventListen: {
+				const body = readBody();
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
 				return this.onEventListen({ type, id: header[1], channelName: header[2], name: header[3], arg: body });
+			}
 			case RequestType.PromiseCancel:
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
 				return this.disposeActiveRequest({ type, id: header[1] });
 			case RequestType.EventDispose:
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
 				return this.disposeActiveRequest({ type, id: header[1] });
 		}
 	}
@@ -436,13 +589,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 			this.sendResponse({ id, data, type: ResponseType.PromiseSuccess });
 		}, err => {
 			if (err instanceof Error) {
-				this.sendResponse({
-					id, data: {
-						message: err.message,
-						name: err.name,
-						stack: err.stack ? err.stack.split('\n') : undefined
-					}, type: ResponseType.PromiseError
-				});
+				this.sendResponse({ id, data: toRawError(err), type: ResponseType.PromiseError });
 			} else {
 				this.sendResponse({ id, data: err, type: ResponseType.PromiseErrorObj });
 			}
@@ -552,8 +699,14 @@ export class ChannelClient implements IChannelClient, IDisposable {
 	private readonly _onDidInitialize = new Emitter<void>();
 	readonly onDidInitialize = this._onDidInitialize.event;
 
-	constructor(private protocol: IMessagePassingProtocol, logger: IIPCLogger | null = null) {
-		this.protocolListener = this.protocol.onMessage(msg => this.onBuffer(msg));
+	private readonly transport: IChannelTransport;
+
+	constructor(protocol: IMessagePassingProtocol, logger?: IIPCLogger | null);
+	constructor(protocol: IStructuredCloneMessagePassingProtocol, logger?: IIPCLogger | null);
+	constructor(protocol: IChannelMessagePassingProtocol, logger?: IIPCLogger | null);
+	constructor(protocol: IChannelMessagePassingProtocol, logger: IIPCLogger | null = null) {
+		this.transport = createChannelTransport(protocol);
+		this.protocolListener = this.transport.onMessage((header, readBody, messageLength) => this.onMessage(header, readBody, messageLength));
 		this.logger = logger;
 	}
 
@@ -730,43 +883,28 @@ export class ChannelClient implements IChannelClient, IDisposable {
 	}
 
 	private send(header: unknown, body: any = undefined): number {
-		const writer = new BufferWriter();
-		try {
-			serialize(writer, header);
-			serialize(writer, body);
-			return this.sendBuffer(writer.buffer);
-		} finally {
-			writer.dispose();
-		}
+		return this.transport.send(header, body);
 	}
 
-	private sendBuffer(message: VSBuffer): number {
-		try {
-			this.protocol.send(message);
-			return message.byteLength;
-		} catch (err) {
-			// noop
-			return 0;
-		}
-	}
-
-	private onBuffer(message: VSBuffer): void {
-		const reader = new BufferReader(message);
-		const header = deserialize(reader);
-		const body = deserialize(reader);
+	private onMessage(header: any, readBody: () => any, messageLength: number): void {
 		const type: ResponseType = header[0];
 
+		// An `IPCClient` attaches a `ChannelClient` and a `ChannelServer` to the
+		// same protocol, so this also receives every request meant for the
+		// server. Only decode the body of messages handled here.
 		switch (type) {
 			case ResponseType.Initialize:
-				this.logger?.logIncoming(message.byteLength, 0, RequestInitiator.LocalSide, responseTypeToStr(type));
+				this.logger?.logIncoming(messageLength, 0, RequestInitiator.LocalSide, responseTypeToStr(type));
 				return this.onResponse({ type: header[0] });
 
 			case ResponseType.PromiseSuccess:
 			case ResponseType.PromiseError:
 			case ResponseType.EventFire:
-			case ResponseType.PromiseErrorObj:
-				this.logger?.logIncoming(message.byteLength, header[1], RequestInitiator.LocalSide, responseTypeToStr(type), body);
+			case ResponseType.PromiseErrorObj: {
+				const body = readBody();
+				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.LocalSide, responseTypeToStr(type), body);
 				return this.onResponse({ type: header[0], id: header[1], data: body });
+			}
 		}
 	}
 
@@ -807,8 +945,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
 	}
 }
 
-export interface ClientConnectionEvent {
-	protocol: IMessagePassingProtocol;
+export interface ClientConnectionEvent<TProtocol extends IChannelMessagePassingProtocol = IMessagePassingProtocol> {
+	protocol: TProtocol;
 	readonly onDidClientDisconnect: Event<void>;
 }
 
@@ -844,15 +982,12 @@ export class IPCServer<TContext = string> implements IChannelServer<TContext>, I
 		return result;
 	}
 
-	constructor(onDidClientConnect: Event<ClientConnectionEvent>, ipcLogger?: IIPCLogger | null, timeoutDelay?: number) {
+	constructor(onDidClientConnect: Event<ClientConnectionEvent<IChannelMessagePassingProtocol>>, ipcLogger?: IIPCLogger | null, timeoutDelay?: number) {
 		this.disposables.add(onDidClientConnect(({ protocol, onDidClientDisconnect }) => {
-			const onFirstMessage = Event.once(protocol.onMessage);
-
 			const connectionDisposables = new DisposableStore();
 
-			const onFirstMessageDisposable = onFirstMessage(msg => {
-				const reader = new BufferReader(msg);
-				const ctx = deserialize(reader) as TContext;
+			const onFirstMessageDisposable = onHandshake(protocol, handshake => {
+				const ctx = handshake as TContext;
 
 				const channelServer = new ChannelServer(protocol, ctx, ipcLogger, timeoutDelay);
 				const channelClient = new ChannelClient(protocol, ipcLogger);
@@ -1017,14 +1152,11 @@ export class IPCClient<TContext = string> implements IChannelClient, IChannelSer
 	private channelClient: ChannelClient;
 	private channelServer: ChannelServer<TContext>;
 
-	constructor(protocol: IMessagePassingProtocol, ctx: TContext, ipcLogger: IIPCLogger | null = null) {
-		const writer = new BufferWriter();
-		try {
-			serialize(writer, ctx);
-			protocol.send(writer.buffer);
-		} finally {
-			writer.dispose();
-		}
+	constructor(protocol: IMessagePassingProtocol, ctx: TContext, ipcLogger?: IIPCLogger | null);
+	constructor(protocol: IStructuredCloneMessagePassingProtocol, ctx: TContext, ipcLogger?: IIPCLogger | null);
+	constructor(protocol: IChannelMessagePassingProtocol, ctx: TContext, ipcLogger?: IIPCLogger | null);
+	constructor(protocol: IChannelMessagePassingProtocol, ctx: TContext, ipcLogger: IIPCLogger | null = null) {
+		sendHandshake(protocol, ctx);
 
 		this.channelClient = new ChannelClient(protocol, ipcLogger);
 		this.channelServer = new ChannelServer(protocol, ctx, ipcLogger);
@@ -1134,11 +1266,11 @@ export namespace ProxyChannel {
 	export interface IProxyOptions {
 
 		/**
-		 * Disables automatic marshalling of `URI`.
-		 * If marshalling is disabled, `UriComponents`
-		 * must be used instead.
+		 * Whether `URI`s are marshalled automatically (default `true`): arguments
+		 * and results are walked and revived. Without marshalling, `UriComponents`
+		 * or explicitly converted values must be used instead.
 		 */
-		disableMarshalling?: boolean;
+		enableMarshalling?: boolean;
 	}
 
 	export interface ICreateServiceChannelOptions extends IProxyOptions {
@@ -1151,7 +1283,7 @@ export namespace ProxyChannel {
 
 	export function fromService<TContext>(service: unknown, disposables: DisposableStore, options?: ICreateServiceChannelOptions): IServerChannel<TContext> {
 		const handler = service as { [key: string]: unknown };
-		const disableMarshalling = options?.disableMarshalling;
+		const enableMarshalling = options?.enableMarshalling ?? true;
 		const unbufferedEvents = options?.unbufferedEvents ? new Set(options.unbufferedEvents) : undefined;
 
 		// Buffer any event that should be supported by
@@ -1198,8 +1330,8 @@ export namespace ProxyChannel {
 				const target = handler[command];
 				if (typeof target === 'function') {
 
-					// Revive unless marshalling disabled
-					if (!disableMarshalling && Array.isArray(args)) {
+					// Revive when marshalling is enabled
+					if (enableMarshalling && Array.isArray(args)) {
 						for (let i = 0; i < args.length; i++) {
 							args[i] = revive(args[i]);
 						}
@@ -1233,7 +1365,7 @@ export namespace ProxyChannel {
 	}
 
 	export function toService<T extends object>(channel: IChannel, options?: ICreateProxyServiceOptions): T {
-		const disableMarshalling = options?.disableMarshalling;
+		const enableMarshalling = options?.enableMarshalling ?? true;
 
 		return new Proxy({}, {
 			get(_target: T, propKey: PropertyKey) {
@@ -1274,8 +1406,8 @@ export namespace ProxyChannel {
 
 						const result = await channel.call(propKey, methodArgs);
 
-						// Revive unless marshalling disabled
-						if (!disableMarshalling) {
+						// Revive when marshalling is enabled
+						if (enableMarshalling) {
 							return revive(result);
 						}
 
@@ -1286,6 +1418,33 @@ export namespace ProxyChannel {
 				throw new ErrorNoTelemetry(`Property not found: ${String(propKey)}`);
 			}
 		}) as T;
+	}
+
+	/**
+	 * Returns a view of `service` in which `overrides` replace some members, while all
+	 * other members are forwarded to `service` (methods bound to it). Use it to convert
+	 * the arguments and results of the few methods that need it for a structured-clone
+	 * channel, on the side that sends and on the side that receives.
+	 */
+	export function withOverrides<T extends object>(service: T, overrides: { readonly [K in keyof T]?: unknown }): T {
+		const boundMethods = new Map<PropertyKey, unknown>();
+		return new Proxy(service, {
+			get(target, key) {
+				if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+					return (overrides as Record<PropertyKey, unknown>)[key];
+				}
+				const value = Reflect.get(target, key);
+				if (typeof value !== 'function') {
+					return value;
+				}
+				let boundMethod = boundMethods.get(key);
+				if (!boundMethod) {
+					boundMethod = value.bind(target);
+					boundMethods.set(key, boundMethod);
+				}
+				return boundMethod;
+			}
+		});
 	}
 
 	function propertyIsEvent(name: string): boolean {

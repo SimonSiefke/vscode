@@ -269,7 +269,7 @@ suite('WSLRemoteAgentHostService (renderer)', () => {
 		});
 		instantiationService.stub(IWorkspaceTrustRequestService, new class extends mock<IWorkspaceTrustRequestService>() { });
 		instantiationService.stub(ISharedProcessService, {
-			getChannel: () => asChannel(mainService),
+			getStructuredCloneChannel: () => asChannel(mainService),
 		} as Partial<ISharedProcessService>);
 
 		remoteAgentHostService = disposables.add(instantiationService.createInstance(EditorWindowRemoteAgentHostService));

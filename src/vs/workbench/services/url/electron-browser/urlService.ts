@@ -11,7 +11,7 @@ import { IOpenerService, IOpener } from '../../../../platform/opener/common/open
 import { matchesScheme } from '../../../../base/common/network.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
-import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
+import { IChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { FocusMode, INativeHostService } from '../../../../platform/native/common/native.js';
 import { NativeURLService } from '../../../../platform/url/common/urlService.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -23,7 +23,7 @@ export interface IRelayOpenURLOptions extends IOpenURLOptions {
 
 export class RelayURLService extends NativeURLService implements IURLHandler, IOpener {
 
-	private urlService: IURLService;
+	private readonly urlChannel: IChannel;
 
 	constructor(
 		@IMainProcessService mainProcessService: IMainProcessService,
@@ -34,9 +34,9 @@ export class RelayURLService extends NativeURLService implements IURLHandler, IO
 	) {
 		super(productService);
 
-		this.urlService = ProxyChannel.toService<IURLService>(mainProcessService.getChannel('url'));
+		this.urlChannel = mainProcessService.getStructuredCloneChannel('url');
 
-		mainProcessService.registerChannel('urlHandler', new URLHandlerChannel(this));
+		mainProcessService.registerStructuredCloneChannel('urlHandler', new URLHandlerChannel(this));
 		openerService.registerOpener(this);
 	}
 
@@ -62,7 +62,8 @@ export class RelayURLService extends NativeURLService implements IURLHandler, IO
 		if (typeof resource === 'string') {
 			resource = URI.parse(resource);
 		}
-		return await this.urlService.open(resource, options);
+		// `IURLService.open` in the main process, which parses the URL string
+		return await this.urlChannel.call<boolean>('open', [resource.toString(), options]);
 	}
 
 	async handleURL(uri: URI, options?: IOpenURLOptions): Promise<boolean> {

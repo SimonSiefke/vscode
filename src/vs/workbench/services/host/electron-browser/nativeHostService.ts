@@ -28,7 +28,7 @@ class WorkbenchNativeHostService extends NativeHostService {
 		@INativeWorkbenchEnvironmentService environmentService: INativeWorkbenchEnvironmentService,
 		@IMainProcessService mainProcessService: IMainProcessService
 	) {
-		super(environmentService.window.id, mainProcessService);
+		super(environmentService.window.id, mainProcessService, true);
 	}
 }
 

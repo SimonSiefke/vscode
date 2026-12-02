@@ -23,7 +23,7 @@ suite('ElectronRemoteResourceLoader', () => {
 	function createLoader(windowId = 7, readError?: Error) {
 		let channel: IServerChannel | undefined;
 		const mainProcessService = new class extends mock<IMainProcessService>() {
-			override registerChannel(channelName: string, registeredChannel: IServerChannel): void {
+			override registerStructuredCloneChannel(channelName: string, registeredChannel: IServerChannel): void {
 				assert.strictEqual(channelName, NODE_REMOTE_RESOURCE_CHANNEL_NAME);
 				channel = registeredChannel;
 			}
@@ -56,7 +56,7 @@ suite('ElectronRemoteResourceLoader', () => {
 	}
 
 	async function request(channel: IServerChannel, uri: URI): Promise<NodeRemoteResourceResponse> {
-		return channel.call('', NODE_REMOTE_RESOURCE_IPC_METHOD_NAME, [uri]);
+		return channel.call('', NODE_REMOTE_RESOURCE_IPC_METHOD_NAME, [uri.toString()]);
 	}
 
 	test('loads provider-generated remote resources as vscode-remote', async () => {

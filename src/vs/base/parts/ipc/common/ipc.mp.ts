@@ -6,7 +6,7 @@
 import { VSBuffer } from '../../../common/buffer.js';
 import { Event } from '../../../common/event.js';
 import { IDisposable } from '../../../common/lifecycle.js';
-import { IMessagePassingProtocol, IPCClient } from './ipc.js';
+import { IMessagePassingProtocol, IPCClient, IStructuredCloneMessagePassingProtocol, StructuredCloneMessage } from './ipc.js';
 
 /**
  * Declare minimal `MessageEvent` and `MessagePort` interfaces here
@@ -74,6 +74,69 @@ export class Client extends IPCClient implements IDisposable {
 
 	constructor(port: MessagePort, clientId: string) {
 		const protocol = new Protocol(port);
+		super(protocol, clientId);
+
+		this.protocol = protocol;
+	}
+
+	override dispose(): void {
+		this.protocol.disconnect();
+
+		super.dispose();
+	}
+}
+
+/**
+ * A message port as needed by {@link StructuredCloneProtocol}: it posts any
+ * structured-cloneable value.
+ */
+export interface IStructuredCloneMessagePort {
+	addEventListener(type: 'message', listener: (this: IStructuredCloneMessagePort, e: { data: unknown }) => unknown): void;
+	removeEventListener(type: 'message', listener: (this: IStructuredCloneMessagePort, e: { data: unknown }) => unknown): void;
+	postMessage(message: unknown): void;
+	start(): void;
+	close(): void;
+}
+
+/**
+ * Like {@link Protocol}, but posts channel messages as they are: the message
+ * port structured-clones them. See `IStructuredCloneMessagePassingProtocol`.
+ */
+export class StructuredCloneProtocol implements IStructuredCloneMessagePassingProtocol {
+
+	readonly structuredClone = true;
+	readonly onMessage: Event<StructuredCloneMessage>;
+
+	constructor(private port: IStructuredCloneMessagePort) {
+		// A `message` event may carry no data (e.g. during connection
+		// teardown), which is never a channel message
+		const onMessage = Event.fromDOMEventEmitter<unknown>(this.port, 'message', (e: { data: unknown }) => e.data);
+		this.onMessage = Event.filter(onMessage, data => Array.isArray(data)) as Event<StructuredCloneMessage>;
+		// we must call start() to ensure messages are flowing
+		port.start();
+	}
+
+	/**
+	 * Throws when the message cannot be cloned.
+	 */
+	send(message: StructuredCloneMessage): void {
+		this.port.postMessage(message);
+	}
+
+	disconnect(): void {
+		this.port.close();
+	}
+}
+
+/**
+ * Like {@link Client}, but over the {@link StructuredCloneProtocol}.
+ */
+export class StructuredCloneClient extends IPCClient implements IDisposable {
+
+	private protocol: StructuredCloneProtocol;
+
+	constructor(port: IStructuredCloneMessagePort, clientId: string) {
+		const protocol = new StructuredCloneProtocol(port);
 		super(protocol, clientId);
 
 		this.protocol = protocol;

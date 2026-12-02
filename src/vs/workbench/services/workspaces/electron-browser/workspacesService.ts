@@ -8,6 +8,8 @@ import { IMainProcessService } from '../../../../platform/ipc/common/mainProcess
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { INativeHostService } from '../../../../platform/native/common/native.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { toStructuredCloneWorkspacesClient } from '../../../../platform/workspaces/common/workspacesIpc.js';
 
 // @ts-expect-error: interface is implemented via proxy
 export class NativeWorkspacesService implements IWorkspacesService {
@@ -16,9 +18,11 @@ export class NativeWorkspacesService implements IWorkspacesService {
 
 	constructor(
 		@IMainProcessService mainProcessService: IMainProcessService,
-		@INativeHostService nativeHostService: INativeHostService
+		@INativeHostService nativeHostService: INativeHostService,
+		@ILogService logService: ILogService
 	) {
-		return ProxyChannel.toService<IWorkspacesService>(mainProcessService.getChannel('workspaces'), { context: nativeHostService.windowId });
+		const service = ProxyChannel.toService<IWorkspacesService>(mainProcessService.getStructuredCloneChannel('workspaces'), { context: nativeHostService.windowId, enableMarshalling: false });
+		return toStructuredCloneWorkspacesClient(service, logService);
 	}
 }
 

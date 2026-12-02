@@ -23,7 +23,7 @@ class NativeExtensionTipsService extends ExtensionTipsService implements IExtens
 		@ISharedProcessService sharedProcessService: ISharedProcessService
 	) {
 		super(fileService, productService);
-		this.channel = sharedProcessService.getChannel('extensionTipsService');
+		this.channel = sharedProcessService.getStructuredCloneChannel('extensionTipsService');
 	}
 
 	override getConfigBasedTips(folder: URI): Promise<IConfigBasedExtensionTip[]> {
