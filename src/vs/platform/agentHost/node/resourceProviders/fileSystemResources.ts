@@ -13,7 +13,7 @@ import { Schemas } from '../../../../base/common/network.js';
 import { dirname as resourcesDirname, extUriBiasedIgnorePathCase } from '../../../../base/common/resources.js';
 import { hasKey } from '../../../../base/common/types.js';
 import { URI } from '../../../../base/common/uri.js';
-import { FileOperationResult, IFileService, toFileOperationResult } from '../../../files/common/files.js';
+import { FileOperationResult, hasFileRealpathCapability, IFileService, toFileOperationResult } from '../../../files/common/files.js';
 import { AhpErrorCodes, ContentEncoding, JSON_RPC_INTERNAL_ERROR, ProtocolError, ResourceType, ResourceWriteMode, type DirectoryEntry, type ResourceCopyParams, type ResourceCopyResult, type ResourceDeleteParams, type ResourceDeleteResult, type ResourceListResult, type ResourceMkdirParams, type ResourceMkdirResult, type ResourceMoveParams, type ResourceMoveResult, type ResourceReadResult, type ResourceResolveParams, type ResourceResolveResult, type ResourceWriteParams, type ResourceWriteResult } from '../../common/state/sessionProtocol.js';
 import type { IAgentHostResourceProvider } from '../agentHostResourceProviders.js';
 
@@ -289,7 +289,7 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 			const stat = await this._fileService.stat(uri);
 			// Report the real path, so clients can tell when two paths, such as
 			// a folder and a link back to it, are the same resource.
-			const resolved = params.followSymlinks === false ? uri : await this._fileService.realpath(uri) ?? uri;
+			const resolved = params.followSymlinks === false ? uri : await this._realpath(uri);
 			let type: ResourceType;
 			if (stat.isSymbolicLink && params.followSymlinks === false) {
 				// `IFileService.stat` always follows symlinks in its
@@ -322,6 +322,22 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 			}
 			throw new ProtocolError(JSON_RPC_INTERNAL_ERROR, `Failed to resolve resource: ${uri.toString()}: ${toErrorMessage(error)}`);
 		}
+	}
+
+	private async _realpath(uri: URI): Promise<URI> {
+		const provider = this._fileService.getProvider(uri.scheme);
+		if (!provider || !hasFileRealpathCapability(provider)) {
+			return uri;
+		}
+		let realpath: string;
+		try {
+			realpath = await provider.realpath(uri);
+		} catch {
+			// The resource exists, but a dangling link has no real path.
+			return uri;
+		}
+		// Providers return a path in the format of the operating system.
+		return uri.scheme === Schemas.file ? URI.file(realpath) : uri.with({ path: realpath });
 	}
 
 	async mkdir(params: ResourceMkdirParams): Promise<ResourceMkdirResult> {
