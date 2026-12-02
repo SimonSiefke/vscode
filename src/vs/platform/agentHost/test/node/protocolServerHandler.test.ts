@@ -2956,6 +2956,29 @@ suite('ProtocolServerHandler', () => {
 				});
 			});
 		}
+
+		test('reports the real path of a resource unless symlinks are not followed', async () => {
+			const realpaths: string[] = [];
+			const resources = disposables.add(new FileSystemResources(new class extends mock<IFileService>() {
+				override async stat(resource: URI) {
+					return { resource, name: 'self', isFile: false, isDirectory: true, isSymbolicLink: true, readonly: false, locked: false, executable: false, mtime: 0, ctime: 0, size: 0, etag: 'etag' };
+				}
+				override async realpath(resource: URI) {
+					realpaths.push(resource.toString());
+					return URI.file('/repo');
+				}
+			}));
+			const link = URI.file('/repo/src/self').toString();
+
+			const followed = await resources.resolve({ channel: 'ahp-root://', uri: link });
+			const notFollowed = await resources.resolve({ channel: 'ahp-root://', uri: link, followSymlinks: false });
+
+			assert.deepStrictEqual({ followed: [followed.uri, followed.type], notFollowed: [notFollowed.uri, notFollowed.type], realpaths }, {
+				followed: [URI.file('/repo').toString(), ResourceType.Directory],
+				notFollowed: [link, ResourceType.Symlink],
+				realpaths: [link],
+			});
+		});
 	});
 
 	suite('worktree disk usage', () => {

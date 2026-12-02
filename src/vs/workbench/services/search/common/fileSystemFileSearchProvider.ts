@@ -12,9 +12,15 @@ import { Disposable, DisposableMap, DisposableStore, IDisposable } from '../../.
 import { ResourceSet } from '../../../../base/common/map.js';
 import { basename, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
-import { FileType, IFileService } from '../../../../platform/files/common/files.js';
+import { FileType, hasFileRealpathCapability, IFileService } from '../../../../platform/files/common/files.js';
 import { IgnoreFile } from './ignoreFile.js';
 import { IFileQuery, IFolderQuery, ISearchComplete, ISearchResultProvider, ITextQuery, isFilePatternMatch, QueryGlobTester } from './search.js';
+
+/** A directory on the current walk, identified by its real path. */
+interface IAncestor {
+	readonly realpath: string;
+	readonly parent: IAncestor | undefined;
+}
 
 interface IFileSearchCache extends IDisposable {
 	readonly cancellation: CancellationTokenSource;
@@ -104,19 +110,32 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 			throw new Error(`No filesystem provider for ${folderQuery.folder.scheme}`);
 		}
 		const disposables = new DisposableStore();
-		const limiter = disposables.add(new Limiter<[string, FileType][]>(16));
+		const limiter = disposables.add(new Limiter<[[string, FileType][], string | undefined]>(16));
 		const tester = new QueryGlobTester(query, folderQuery);
 		const files: URI[] = [];
-		const visit = async (directory: URI, relativeDirectory: string, parentIgnore?: IgnoreFile, isParentExcluded = false): Promise<void> => {
+		// Directory links can point back to a folder above them. Like the local
+		// search, skip a directory whose real path is one of its ancestors.
+		const realpath = hasFileRealpathCapability(provider)
+			? (directory: URI) => provider.realpath(directory).catch(() => undefined)
+			: () => Promise.resolve(undefined);
+		const visit = async (directory: URI, relativeDirectory: string, ancestors: IAncestor | undefined, parentIgnore?: IgnoreFile, isParentExcluded = false): Promise<void> => {
 			if (token.isCancellationRequested) {
 				throw new CancellationError();
 			}
-			const entries = await limiter.queue(async () => {
+			const [entries, directoryRealpath] = await limiter.queue(async () => {
 				if (token.isCancellationRequested) {
 					throw new CancellationError();
 				}
-				return provider.readdir(directory);
+				return Promise.all([provider.readdir(directory), realpath(directory)]);
 			});
+			if (directoryRealpath !== undefined) {
+				for (let ancestor = ancestors; ancestor; ancestor = ancestor.parent) {
+					if (ancestor.realpath === directoryRealpath) {
+						return;
+					}
+				}
+				ancestors = { realpath: directoryRealpath, parent: ancestors };
+			}
 			let ignore = parentIgnore;
 			// Parent and global ignore files can be outside the host's granted query roots.
 			if (!folderQuery.disregardIgnoreFiles) {
@@ -151,7 +170,7 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 				}
 				const resource = joinPath(directory, name);
 				if (isDirectory) {
-					directories.push(visit(resource, `${relativePath}/`, ignore, isExcluded));
+					directories.push(visit(resource, `${relativePath}/`, ancestors, ignore, isExcluded));
 				} else if ((type & FileType.File) && !isExcluded && tester.includedInQuerySync(relativePath, name, sibling => siblings.has(sibling))) {
 					files.push(resource);
 				}
@@ -159,7 +178,7 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 			await Promises.settled(directories);
 		};
 		try {
-			await visit(folderQuery.folder, '');
+			await visit(folderQuery.folder, '', undefined);
 			return files;
 		} finally {
 			disposables.dispose();

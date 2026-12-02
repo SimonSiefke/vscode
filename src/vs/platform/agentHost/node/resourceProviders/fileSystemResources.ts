@@ -287,6 +287,9 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 		const uri = typeof params.uri === 'string' ? URI.parse(params.uri) : URI.revive(params.uri);
 		try {
 			const stat = await this._fileService.stat(uri);
+			// Report the real path, so clients can tell when two paths, such as
+			// a folder and a link back to it, are the same resource.
+			const resolved = params.followSymlinks === false ? uri : await this._fileService.realpath(uri) ?? uri;
 			let type: ResourceType;
 			if (stat.isSymbolicLink && params.followSymlinks === false) {
 				// `IFileService.stat` always follows symlinks in its
@@ -300,7 +303,7 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 				type = ResourceType.File;
 			}
 			const result: ResourceResolveResult = {
-				uri: uri.toString(),
+				uri: resolved.toString(),
 				type,
 				...(stat.size !== undefined ? { size: stat.size } : {}),
 				...(stat.mtime !== undefined ? { mtime: new Date(stat.mtime).toISOString() } : {}),
