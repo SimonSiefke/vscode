@@ -2288,8 +2288,8 @@ suite('SSHRemoteAgentHostService lifecycle (renderer)', () => {
 	function createIPCChannel(): IChannel {
 		const toClient = disposables.add(new Emitter<VSBuffer>());
 		const toServer = disposables.add(new Emitter<VSBuffer>());
-		const client = disposables.add(new ChannelClient({ onMessage: toClient.event, send: (buffer: VSBuffer) => toServer.fire(buffer) }));
-		const server = disposables.add(new ChannelServer({ onMessage: toServer.event, send: (buffer: VSBuffer) => toClient.fire(buffer) }, undefined));
+		const client = disposables.add(new ChannelClient({ onMessage: toClient.event, send: buffer => toServer.fire(buffer) }));
+		const server = disposables.add(new ChannelServer({ onMessage: toServer.event, send: buffer => toClient.fire(buffer) }, undefined));
 		server.registerChannel(SSH_REMOTE_AGENT_HOST_CHANNEL, ProxyChannel.fromService(mainService, disposables.add(new DisposableStore())));
 		return client.getChannel(SSH_REMOTE_AGENT_HOST_CHANNEL);
 	}

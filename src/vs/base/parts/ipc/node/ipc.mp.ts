@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { MessagePortMain, isUtilityProcess, MessageEvent } from '../../sandbox/node/electronTypes.js';
-import { ClientConnectionEvent, IPCServer, IStructuredCloneMessagePassingProtocol, StructuredCloneMessage } from '../common/ipc.js';
-import { isStructuredCloneMessage } from '../common/ipc.mp.js';
+import { VSBuffer } from '../../../common/buffer.js';
+import { ClientConnectionEvent, IMessagePassingProtocol, IPCServer } from '../common/ipc.js';
 import { Emitter, Event } from '../../../common/event.js';
 import { assertType } from '../../../common/types.js';
 
@@ -13,21 +13,23 @@ import { assertType } from '../../../common/types.js';
  * The MessagePort `Protocol` leverages MessagePortMain style IPC communication
  * for the implementation of the `IMessagePassingProtocol`.
  */
-class Protocol implements IStructuredCloneMessagePassingProtocol {
+class Protocol implements IMessagePassingProtocol {
 
-	readonly type = 'structuredClone';
-	readonly onMessage: Event<StructuredCloneMessage>;
+	readonly onMessage;
 
 	constructor(private port: MessagePortMain) {
-		// Empty messages (e.g. during teardown) are never valid protocol messages
-		const onMessage = Event.fromNodeEventEmitter<StructuredCloneMessage | undefined | null>(this.port, 'message', (e: MessageEvent) => e.data as StructuredCloneMessage | undefined | null);
-		this.onMessage = Event.filter(onMessage, isStructuredCloneMessage);
+		this.onMessage = Event.fromNodeEventEmitter<VSBuffer>(this.port, 'message', (e: MessageEvent) => {
+			if (e.data) {
+				return VSBuffer.wrap(e.data as Uint8Array);
+			}
+			return VSBuffer.alloc(0);
+		});
 		// we must call start() to ensure messages are flowing
 		port.start();
 	}
 
-	send(message: StructuredCloneMessage): void {
-		this.port.postMessage(message);
+	send(message: VSBuffer): void {
+		this.port.postMessage(message.buffer);
 	}
 
 	disconnect(): void {

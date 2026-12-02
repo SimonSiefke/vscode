@@ -6,10 +6,18 @@
 import { Event } from '../../../base/common/event.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../base/common/map.js';
-import { URI } from '../../../base/common/uri.js';
+import { URI, UriComponents } from '../../../base/common/uri.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { ILogger, ILoggerOptions, isLogLevel, log, LogLevel } from '../common/log.js';
 import { ILoggerMainService } from './loggerService.js';
+
+/**
+ * Loggers send their file as a string over the structured-clone connection and as
+ * `UriComponents` over the buffer based one.
+ */
+function toLogFile(file: UriComponents | string): URI {
+	return typeof file === 'string' ? URI.parse(file) : URI.revive(file);
+}
 
 export class LoggerChannel extends Disposable implements IServerChannel {
 
@@ -35,8 +43,8 @@ export class LoggerChannel extends Disposable implements IServerChannel {
 
 	async call(_: unknown, command: string, arg?: any): Promise<any> {
 		switch (command) {
-			case 'createLogger': this.createLogger(URI.revive(arg[0]), arg[1], arg[2]); return;
-			case 'log': return this.log(URI.revive(arg[0]), arg[1]);
+			case 'createLogger': this.createLogger(toLogFile(arg[0]), arg[1], arg[2]); return;
+			case 'log': return this.log(toLogFile(arg[0]), arg[1]);
 			case 'consoleLog': return this.consoleLog(arg[0], arg[1]);
 			case 'setLogLevel': return isLogLevel(arg[0]) ? this.loggerService.setLogLevel(arg[0]) : this.loggerService.setLogLevel(URI.revive(arg[0]), arg[1]);
 			case 'setVisibility': return this.loggerService.setVisibility(URI.revive(arg[0]), arg[1]);

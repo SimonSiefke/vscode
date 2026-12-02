@@ -25,7 +25,7 @@ export class TestConnection extends Disposable {
 		onDidConnect.fire({
 			protocol: {
 				onMessage: this.outgoing.event,
-				send: (buffer: VSBuffer) => {
+				send: buffer => {
 					if (this.pauseResponses) {
 						this.responses.push(buffer);
 					} else {
@@ -37,7 +37,7 @@ export class TestConnection extends Disposable {
 		});
 		this.client = this._register(new IPCClient({
 			onMessage: this.incoming.event,
-			send: (buffer: VSBuffer) => queueMicrotask(() => this.outgoing.fire(buffer)),
+			send: buffer => queueMicrotask(() => this.outgoing.fire(buffer)),
 		}, context));
 		this.channel = this.client.getChannel(GITHUB_CHANNEL_NAME);
 	}

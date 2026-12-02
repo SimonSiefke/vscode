@@ -173,8 +173,8 @@ suite('LocalAgentHostServiceClient events', () => {
 			const { service } = createService();
 			const toClient = disposables.add(new Emitter<VSBuffer>());
 			const toServer = disposables.add(new Emitter<VSBuffer>());
-			const client = disposables.add(new ChannelClient({ onMessage: toClient.event, send: (buffer: VSBuffer) => toServer.fire(buffer) }));
-			const server = disposables.add(new ChannelServer({ onMessage: toServer.event, send: (buffer: VSBuffer) => toClient.fire(buffer) }, undefined));
+			const client = disposables.add(new ChannelClient({ onMessage: toClient.event, send: buffer => toServer.fire(buffer) }));
+			const server = disposables.add(new ChannelServer({ onMessage: toServer.event, send: buffer => toClient.fire(buffer) }, undefined));
 			server.registerChannel('agentHostManagement', ProxyChannel.fromService({
 				configureMissionControl: async () => ({ error: getConnectionDiagnosticError(failure.error) }),
 			}, disposables.add(new DisposableStore())));

@@ -19,17 +19,18 @@ import { join } from '../../../../base/common/path.js';
 import { isLinux, isWindows } from '../../../../base/common/platform.js';
 import { consumeStream } from '../../../../base/common/stream.js';
 import { URI, UriComponents } from '../../../../base/common/uri.js';
-import { BufferReader, BufferWriter, deserialize, serialize } from '../../../../base/parts/ipc/common/ipc.js';
+import { BufferReader, BufferWriter, ChannelClient, ChannelServer, deserialize, IStructuredCloneMessagePassingProtocol, serialize, StructuredCloneMessage, toStructuredCloneBytes } from '../../../../base/parts/ipc/common/ipc.js';
 import { getRandomTestPath } from '../../../../base/test/node/testUtils.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { FileSystemProviderErrorCode, FileType, toFileSystemProviderErrorCode } from '../../common/files.js';
-import { Event } from '../../../../base/common/event.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
 import { DefaultURITransformer, IURITransformer } from '../../../../base/common/uriIpc.js';
 import { DiskFileSystemProviderClient } from '../../common/diskFileSystemProviderClient.js';
 import { FileService } from '../../common/fileService.js';
-import { AbstractDiskFileSystemProviderChannel } from '../../node/diskFileSystemProviderServer.js';
+import { AbstractDiskFileSystemProviderChannel, ISessionFileWatcher } from '../../node/diskFileSystemProviderServer.js';
 import { DiskFileSystemProvider } from '../../node/diskFileSystemProvider.js';
 import { NullLogService } from '../../../log/common/log.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -42,6 +43,46 @@ class TestDiskFileSystemProviderChannel extends AbstractDiskFileSystemProviderCh
 	}
 	protected override createSessionFileWatcher(): never {
 		throw new Error('Watching is not used by this test channel');
+	}
+}
+
+/**
+ * Like the main process channel on the structured-clone connection: resources arrive
+ * as strings and contents are sent and received as `Uint8Array`.
+ */
+class TestStructuredCloneDiskFileSystemProviderChannel extends AbstractDiskFileSystemProviderChannel<void> {
+	protected override getUriTransformer(): IURITransformer {
+		return DefaultURITransformer;
+	}
+	protected override transformIncoming(_transformer: IURITransformer, resource: UriComponents): URI {
+		return URI.parse(resource as unknown as string);
+	}
+	protected override toIpcBytes(bytes: Uint8Array): unknown {
+		return toStructuredCloneBytes(bytes);
+	}
+	protected override fromIpcBytes(bytes: unknown): Uint8Array {
+		return bytes as Uint8Array;
+	}
+	protected override createSessionFileWatcher(): ISessionFileWatcher {
+		return { watch: () => Disposable.None, dispose: () => { } };
+	}
+}
+
+class StructuredCloneTestProtocol implements IStructuredCloneMessagePassingProtocol {
+	readonly structuredClone = true;
+	private readonly _onMessage = new Emitter<StructuredCloneMessage>();
+	readonly onMessage = this._onMessage.event;
+	other!: StructuredCloneTestProtocol;
+	readonly sentBodies: unknown[] = [];
+
+	send(message: StructuredCloneMessage): void {
+		this.sentBodies.push(message[1]);
+		const clone = structuredClone(message);
+		queueMicrotask(() => this.other._onMessage.fire(clone));
+	}
+
+	dispose(): void {
+		this._onMessage.dispose();
 	}
 }
 
@@ -80,6 +121,38 @@ suite('DiskFileSystemProvider', function () {
 			}),
 		}, {}));
 	}
+
+	test('structured-clone connection sends resources as strings and contents as Uint8Array', async () => {
+		const clientProtocol = store.add(new StructuredCloneTestProtocol());
+		const serverProtocol = store.add(new StructuredCloneTestProtocol());
+		clientProtocol.other = serverProtocol;
+		serverProtocol.other = clientProtocol;
+		const channelServer = store.add(new ChannelServer<void>(serverProtocol, undefined));
+		channelServer.registerChannel('files', store.add(new TestStructuredCloneDiskFileSystemProviderChannel(provider, new NullLogService())));
+		const channelClient = store.add(new ChannelClient(clientProtocol));
+		const client = store.add(new DiskFileSystemProviderClient(channelClient.getChannel('files'), {}, true));
+
+		const file = URI.file(join(testDir, 'file.txt'));
+		await client.writeFile(file, new TextEncoder().encode('hello world').subarray(6), { create: true, overwrite: true, unlock: false, atomic: false });
+		const stat = await client.stat(file);
+		const contents = await client.readFile(file);
+		const streamed = await consumeStream(client.readFileStream(file, {}, CancellationToken.None), chunks => VSBuffer.concat(chunks.map(chunk => VSBuffer.wrap(chunk))).buffer);
+		const fd = await client.open(file, { create: false });
+		const data = new Uint8Array(5);
+		const bytesRead = await client.read(fd, 0, data, 0, 5);
+		await client.close(fd);
+
+		assert.deepStrictEqual({
+			size: stat.size,
+			contents: new TextDecoder().decode(contents),
+			streamed: new TextDecoder().decode(streamed),
+			read: new TextDecoder().decode(data.subarray(0, bytesRead)),
+		}, { size: 5, contents: 'world', streamed: 'world', read: 'world' });
+
+		const isPlainData = (value: unknown): boolean => value === null || typeof value !== 'object' || value instanceof Uint8Array && !(value instanceof VSBuffer) && value.byteLength === value.buffer.byteLength || Array.isArray(value) && value.every(isPlainData) || Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every(isPlainData);
+		assert.deepStrictEqual([...clientProtocol.sentBodies, ...serverProtocol.sentBodies].filter(body => !isPlainData(body)), []);
+		assert.ok(clientProtocol.sentBodies.some(body => Array.isArray(body) && body[0] === file.toString()));
+	});
 
 	test('readFile reads regular files', async () => {
 		const filePath = join(testDir, 'file.txt');

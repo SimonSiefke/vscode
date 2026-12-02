@@ -9,7 +9,17 @@ import { IRemoteService } from './services.js';
 
 export const IMainProcessService = createDecorator<IMainProcessService>('mainProcessService');
 
-export interface IMainProcessService extends IRemoteService { }
+export interface IMainProcessService extends IRemoteService {
+
+	/**
+	 * Returns a channel of the main process connection that structured-clones its
+	 * messages (see `IStructuredCloneMessagePassingProtocol`), if there is one. Its
+	 * calls, results and events carry structured-cloneable data only: callers convert
+	 * for example a `URI` to a string or a `VSBuffer` to a `Uint8Array`, and the
+	 * receiving side converts them back.
+	 */
+	getStructuredCloneChannel?(channelName: string): IChannel;
+}
 
 /**
  * An implementation of `IMainProcessService` that leverages `IPCServer`.

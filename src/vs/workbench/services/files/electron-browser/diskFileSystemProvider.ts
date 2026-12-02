@@ -43,7 +43,10 @@ export class DiskFileSystemProvider extends AbstractDiskFileSystemProvider imple
 	) {
 		super(logService, { watcher: { forceUniversal: true /* send all requests to universal watcher process */ } });
 
-		this.provider = this._register(new DiskFileSystemProviderClient(mainProcessService.getChannel(LOCAL_FILE_SYSTEM_CHANNEL_NAME), { pathCaseSensitive: isLinux, trash: true }));
+		const structuredCloneChannel = mainProcessService.getStructuredCloneChannel?.(LOCAL_FILE_SYSTEM_CHANNEL_NAME);
+		this.provider = this._register(structuredCloneChannel
+			? new DiskFileSystemProviderClient(structuredCloneChannel, { pathCaseSensitive: isLinux, trash: true }, true)
+			: new DiskFileSystemProviderClient(mainProcessService.getChannel(LOCAL_FILE_SYSTEM_CHANNEL_NAME), { pathCaseSensitive: isLinux, trash: true }));
 
 		this.registerListeners();
 	}

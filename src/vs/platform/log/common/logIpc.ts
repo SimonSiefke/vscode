@@ -5,14 +5,19 @@
 
 import { URI } from '../../../base/common/uri.js';
 import { Event } from '../../../base/common/event.js';
-import { IChannel, ipcBody, IpcUri, IServerChannel, toIpcUri } from '../../../base/parts/ipc/common/ipc.js';
+import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { AbstractLoggerService, AbstractMessageLogger, AdapterLogger, DidChangeLoggersEvent, ILogger, ILoggerOptions, ILoggerResource, ILoggerService, isLogLevel, LogLevel } from './log.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IURITransformer } from '../../../base/common/uriIpc.js';
 
 export class LoggerChannelClient extends AbstractLoggerService implements ILoggerService {
 
-	constructor(private readonly windowId: number | undefined, logLevel: LogLevel, logsHome: URI, loggers: ILoggerResource[], private readonly channel: IChannel) {
+	/**
+	 * @param structuredCloneChannel the logger channel of a structured-clone connection
+	 * (see `IStructuredCloneMessagePassingProtocol`). When given, loggers send their
+	 * messages over it, with the log file as a string.
+	 */
+	constructor(private readonly windowId: number | undefined, logLevel: LogLevel, logsHome: URI, loggers: ILoggerResource[], private readonly channel: IChannel, private readonly structuredCloneChannel?: IChannel) {
 		super(logLevel, logsHome, loggers);
 		this._register(channel.listen<LogLevel | [URI, LogLevel]>('onDidChangeLogLevel', windowId)(arg => {
 			if (isLogLevel(arg)) {
@@ -64,6 +69,9 @@ export class LoggerChannelClient extends AbstractLoggerService implements ILogge
 	}
 
 	protected doCreateLogger(file: URI, logLevel: LogLevel, options?: ILoggerOptions): ILogger {
+		if (this.structuredCloneChannel) {
+			return new Logger(this.structuredCloneChannel, file.toString(), logLevel, options, this.windowId);
+		}
 		return new Logger(this.channel, file, logLevel, options, this.windowId);
 	}
 
@@ -79,19 +87,17 @@ class Logger extends AbstractMessageLogger {
 
 	private isLoggerCreated: boolean = false;
 	private buffer: [LogLevel, string][] = [];
-	private readonly ipcFile: IpcUri;
 
 	constructor(
 		private readonly channel: IChannel,
-		file: URI,
+		private readonly file: URI | string,
 		logLevel: LogLevel,
 		loggerOptions?: ILoggerOptions,
 		windowId?: number | undefined
 	) {
 		super(loggerOptions?.logLevel === 'always');
 		this.setLevel(logLevel);
-		this.ipcFile = toIpcUri(file);
-		this.channel.call('createLogger', ipcBody([this.ipcFile, loggerOptions, windowId]))
+		this.channel.call('createLogger', [file, loggerOptions, windowId])
 			.then(() => {
 				this.doLog(this.buffer);
 				this.isLoggerCreated = true;
@@ -108,7 +114,7 @@ class Logger extends AbstractMessageLogger {
 	}
 
 	private doLog(messages: [LogLevel, string][]) {
-		this.channel.call('log', ipcBody([this.ipcFile, messages]));
+		this.channel.call('log', [this.file, messages]);
 	}
 }
 

@@ -454,12 +454,6 @@ const _pathSepMarker = isWindows ? 1 : undefined;
 // This class exists so that URI is compatible with vscode.Uri (API).
 class Uri extends URI {
 
-	/**
-	 * Marshalling id as an own property, so that a structured clone of a `URI` (for
-	 * example when sent over IPC) can be revived without converting it first.
-	 */
-	readonly $mid = MarshalledId.Uri;
-
 	_formatted: string | null = null;
 	_fsPath: string | null = null;
 

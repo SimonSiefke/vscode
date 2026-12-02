@@ -205,7 +205,7 @@ export class SessionsMain extends Disposable {
 
 		// Logger
 		const loggers = this.configuration.loggers.map(loggerResource => ({ ...loggerResource, resource: URI.revive(loggerResource.resource) }));
-		const loggerService = new LoggerChannelClient(this.configuration.windowId, this.configuration.logLevel, environmentService.windowLogsPath, loggers, mainProcessService.getChannel('logger'));
+		const loggerService = new LoggerChannelClient(this.configuration.windowId, this.configuration.logLevel, environmentService.windowLogsPath, loggers, mainProcessService.getChannel('logger'), mainProcessService.getStructuredCloneChannel('logger'));
 		serviceCollection.set(ILoggerService, loggerService);
 
 		// Log

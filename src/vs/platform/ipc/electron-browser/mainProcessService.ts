@@ -5,7 +5,7 @@
 
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
-import { Client as IPCElectronClient } from '../../../base/parts/ipc/electron-browser/ipc.electron.js';
+import { Client as IPCElectronClient, StructuredCloneClient as IPCElectronStructuredCloneClient } from '../../../base/parts/ipc/electron-browser/ipc.electron.js';
 import { IMainProcessService } from '../common/mainProcessService.js';
 
 /**
@@ -16,9 +16,10 @@ export class ElectronIPCMainProcessService extends Disposable implements IMainPr
 	declare readonly _serviceBrand: undefined;
 
 	private mainProcessConnection: IPCElectronClient;
+	private mainProcessStructuredCloneConnection: IPCElectronStructuredCloneClient | undefined;
 
 	constructor(
-		windowId: number
+		private readonly windowId: number
 	) {
 		super();
 
@@ -27,6 +28,12 @@ export class ElectronIPCMainProcessService extends Disposable implements IMainPr
 
 	getChannel(channelName: string): IChannel {
 		return this.mainProcessConnection.getChannel(channelName);
+	}
+
+	getStructuredCloneChannel(channelName: string): IChannel {
+		this.mainProcessStructuredCloneConnection ??= this._register(new IPCElectronStructuredCloneClient(`window:${this.windowId}`));
+
+		return this.mainProcessStructuredCloneConnection.getChannel(channelName);
 	}
 
 	registerChannel(channelName: string, channel: IServerChannel<string>): void {
