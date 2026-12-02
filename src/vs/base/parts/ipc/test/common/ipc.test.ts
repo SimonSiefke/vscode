@@ -774,6 +774,31 @@ suite('Base IPC', function () {
 		});
 	});
 
+	test('ProxyChannel.withOverrides replaces some members and forwards the others', async function () {
+		const onDidChange = store.add(new Emitter<string>());
+		const service = new class {
+			readonly onDidChange = onDidChange.event;
+			private readonly prefix = 'service:';
+			greet(name: string) { return Promise.resolve(this.prefix + name); }
+			count(values: unknown[]) { return Promise.resolve(values.length); }
+		};
+		const view = ProxyChannel.withOverrides(service, {
+			count: (values: string) => service.count(values.split(','))
+		});
+
+		assert.strictEqual(await view.greet('a'), 'service:a', 'methods stay bound to the service');
+		assert.strictEqual(await (view.count as unknown as (values: string) => Promise<number>)('1,2,3'), 3);
+		assert.strictEqual(view.greet, view.greet, 'bound methods are cached');
+
+		const channel = ProxyChannel.fromService(view, store.add(new DisposableStore()), { disableMarshalling: true });
+		const events: string[] = [];
+		store.add(channel.listen<string>(undefined, 'onDidChange')(e => events.push(e)));
+		onDidChange.fire('changed');
+		await timeout(0); // buffered service events flush after a timeout
+		assert.deepStrictEqual(events, ['changed']);
+		assert.strictEqual(await channel.call(undefined, 'count', ['4,5']), 2);
+	});
+
 	suite('structured clone protocol', function () {
 
 		interface IStructuredCloneTestService {

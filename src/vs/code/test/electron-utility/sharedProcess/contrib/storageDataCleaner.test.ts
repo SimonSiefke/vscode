@@ -64,7 +64,9 @@ suite('UnusedWorkspaceStorageDataCleaner', () => {
 		const mainProcessService: IMainProcessService = {
 			_serviceBrand: undefined,
 			getChannel: () => stubChannel,
-			registerChannel: () => { }
+			registerChannel: () => { },
+			getStructuredCloneChannel: () => stubChannel,
+			registerStructuredCloneChannel: () => { }
 		};
 
 		const cleaner = disposables.add(new UnusedWorkspaceStorageDataCleaner(environmentService, new NullLogService(), nativeHostService, mainProcessService));

@@ -1420,6 +1420,33 @@ export namespace ProxyChannel {
 		}) as T;
 	}
 
+	/**
+	 * Returns a view of `service` in which `overrides` replace some members, while all
+	 * other members are forwarded to `service` (methods bound to it). Use it to convert
+	 * the arguments and results of the few methods that need it for a structured-clone
+	 * channel, on the side that sends and on the side that receives.
+	 */
+	export function withOverrides<T extends object>(service: T, overrides: { readonly [K in keyof T]?: unknown }): T {
+		const boundMethods = new Map<PropertyKey, unknown>();
+		return new Proxy(service, {
+			get(target, key) {
+				if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+					return (overrides as Record<PropertyKey, unknown>)[key];
+				}
+				const value = Reflect.get(target, key);
+				if (typeof value !== 'function') {
+					return value;
+				}
+				let boundMethod = boundMethods.get(key);
+				if (!boundMethod) {
+					boundMethod = value.bind(target);
+					boundMethods.set(key, boundMethod);
+				}
+				return boundMethod;
+			}
+		});
+	}
+
 	function propertyIsEvent(name: string): boolean {
 		// Assume a property is an event if it has a form of "onSomething"
 		return name[0] === 'o' && name[1] === 'n' && strings.isUpperAsciiLetter(name.charCodeAt(2));

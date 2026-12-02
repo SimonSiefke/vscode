@@ -31,9 +31,17 @@ export class ElectronIPCMainProcessService extends Disposable implements IMainPr
 	}
 
 	getStructuredCloneChannel(channelName: string): IChannel {
+		return this.getStructuredCloneConnection().getChannel(channelName);
+	}
+
+	registerStructuredCloneChannel(channelName: string, channel: IServerChannel<string>): void {
+		this.getStructuredCloneConnection().registerChannel(channelName, channel);
+	}
+
+	private getStructuredCloneConnection(): IPCElectronStructuredCloneClient {
 		this.mainProcessStructuredCloneConnection ??= this._register(new IPCElectronStructuredCloneClient(`window:${this.windowId}`));
 
-		return this.mainProcessStructuredCloneConnection.getChannel(channelName);
+		return this.mainProcessStructuredCloneConnection;
 	}
 
 	registerChannel(channelName: string, channel: IServerChannel<string>): void {

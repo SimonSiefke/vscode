@@ -7,4 +7,4 @@ import { IExtensionHostDebugService } from '../../../../platform/debug/common/ex
 import { registerMainProcessRemoteService } from '../../../../platform/ipc/electron-browser/services.js';
 import { ExtensionHostDebugChannelClient, ExtensionHostDebugBroadcastChannel } from '../../../../platform/debug/common/extensionHostDebugIpc.js';
 
-registerMainProcessRemoteService(IExtensionHostDebugService, ExtensionHostDebugBroadcastChannel.ChannelName, { channelClientCtor: ExtensionHostDebugChannelClient });
+registerMainProcessRemoteService(IExtensionHostDebugService, ExtensionHostDebugBroadcastChannel.ChannelName, { channelClientCtor: ExtensionHostDebugChannelClient, structuredClone: true });

@@ -24,7 +24,7 @@ export class WindowIgnoreMenuShortcutsManager {
 	) {
 		this._isUsingNativeTitleBars = hasNativeTitlebar(configurationService);
 
-		this._webviewMainService = ProxyChannel.toService<IWebviewManagerService>(mainProcessService.getChannel('webview'));
+		this._webviewMainService = ProxyChannel.toService<IWebviewManagerService>(mainProcessService.getStructuredCloneChannel('webview'), { disableMarshalling: true });
 	}
 
 	public didFocus(): void {

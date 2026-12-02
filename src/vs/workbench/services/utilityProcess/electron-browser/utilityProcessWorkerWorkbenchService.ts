@@ -76,8 +76,8 @@ export class UtilityProcessWorkerWorkbenchService extends Disposable implements 
 	private _utilityProcessWorkerService: IUtilityProcessWorkerService | undefined = undefined;
 	private get utilityProcessWorkerService(): IUtilityProcessWorkerService {
 		if (!this._utilityProcessWorkerService) {
-			const channel = this.mainProcessService.getChannel(ipcUtilityProcessWorkerChannelName);
-			this._utilityProcessWorkerService = ProxyChannel.toService<IUtilityProcessWorkerService>(channel);
+			const channel = this.mainProcessService.getStructuredCloneChannel(ipcUtilityProcessWorkerChannelName);
+			this._utilityProcessWorkerService = ProxyChannel.toService<IUtilityProcessWorkerService>(channel, { disableMarshalling: true });
 		}
 
 		return this._utilityProcessWorkerService;

@@ -760,7 +760,8 @@ export function serializeBrowserViewInfo(info: IBrowserViewInfo): [IBrowserViewS
 }
 
 export function reviveBrowserViewInfo(info: IBrowserViewSerializedInfo, lastScreenshot: VSBuffer | undefined): IBrowserViewInfo {
-	return { ...info, state: { ...info.state, lastScreenshot } };
+	// Over a structured-clone channel a `VSBuffer` arrives as a plain `{ buffer }` object
+	return { ...info, state: { ...info.state, lastScreenshot: lastScreenshot && VSBuffer.wrap(lastScreenshot.buffer) } };
 }
 
 export interface IBrowserViewService {

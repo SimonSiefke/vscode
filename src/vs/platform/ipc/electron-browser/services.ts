@@ -12,7 +12,7 @@ import { IRemoteService } from '../common/services.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ChannelClientCtor<T> = { new(channel: IChannel, ...args: any[]): T };
-type Remote = { getChannel(channelName: string): IChannel };
+type Remote = { getChannel(channelName: string): IChannel; getStructuredCloneChannel?(channelName: string): IChannel };
 
 abstract class RemoteServiceStub<T extends object> {
 	constructor(
@@ -21,21 +21,30 @@ abstract class RemoteServiceStub<T extends object> {
 		remote: Remote,
 		instantiationService: IInstantiationService
 	) {
-		const channel = remote.getChannel(channelName);
+		const channel = options?.structuredClone ? remote.getStructuredCloneChannel!(channelName) : remote.getChannel(channelName);
 
 		if (isRemoteServiceWithChannelClientOptions(options)) {
 			return instantiationService.createInstance(new SyncDescriptor(options.channelClientCtor, [channel]));
 		}
 
-		return ProxyChannel.toService(channel, options?.proxyOptions);
+		// Structured-clone channels never walk messages to revive them
+		return ProxyChannel.toService(channel, options?.structuredClone ? { ...options.proxyOptions, disableMarshalling: true } : options?.proxyOptions);
 	}
 }
 
-export interface IRemoteServiceWithChannelClientOptions<T> {
+interface IRemoteServiceOptions {
+	/**
+	 * Use the structured-clone connection (see `IMainProcessService.getStructuredCloneChannel`).
+	 * The service then has to send and receive structured-cloneable data only.
+	 */
+	readonly structuredClone?: boolean;
+}
+
+export interface IRemoteServiceWithChannelClientOptions<T> extends IRemoteServiceOptions {
 	readonly channelClientCtor: ChannelClientCtor<T>;
 }
 
-export interface IRemoteServiceWithProxyOptions {
+export interface IRemoteServiceWithProxyOptions extends IRemoteServiceOptions {
 	readonly proxyOptions?: ProxyChannel.ICreateProxyServiceOptions;
 }
 

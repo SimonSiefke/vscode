@@ -978,7 +978,8 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	}
 
 	async captureScreenshot(options?: IBrowserViewCaptureScreenshotOptions): Promise<VSBuffer> {
-		const result = await this.browserViewService.captureScreenshot(this.id, options);
+		// Over the structured-clone channel a `VSBuffer` arrives as a plain `{ buffer }` object
+		const result = VSBuffer.wrap((await this.browserViewService.captureScreenshot(this.id, options)).buffer);
 		// Store full-page screenshots for display in UI as placeholders
 		if (!options?.screenRect && !options?.pageRect && !options?.fullPage) {
 			this._screenshot = result;

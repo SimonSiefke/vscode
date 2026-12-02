@@ -36,6 +36,17 @@ export function toSerializablePolicyDefinition(definition: PolicyDefinition): Po
 }
 
 /**
+ * Converts policy definitions for sending over IPC: their `value` functions cannot be sent.
+ */
+export function toSerializablePolicyDefinitions(definitions: IStringDictionary<PolicyDefinition>): IStringDictionary<PolicyDefinition> {
+	const result: IStringDictionary<PolicyDefinition> = {};
+	for (const name in definitions) {
+		result[name] = toSerializablePolicyDefinition(definitions[name]);
+	}
+	return result;
+}
+
+/**
  * Returns the value to apply for `definition` when the account-policy gate is active
  * but not satisfied. Uses `definition.restrictedValue` when specified, otherwise falls
  * back to a type-driven safe default.

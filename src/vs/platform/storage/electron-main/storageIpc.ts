@@ -5,14 +5,22 @@
 
 import { Emitter, Event } from '../../../base/common/event.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
-import { revive } from '../../../base/common/marshalling.js';
+import { URI, UriDto } from '../../../base/common/uri.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { ILogService } from '../../log/common/log.js';
 import { IBaseSerializableStorageRequest, ISerializableCompareAndSwapRequest, ISerializableCompareAndSwapResult, ISerializableGetValueRequest, ISerializableItemsChangeEvent, ISerializableUpdateRequest, Key, Value } from '../common/storageIpc.js';
 import { ApplicationSharedStorageMain, IStorageChangeEvent, IStorageMain } from './storageMain.js';
 import { IStorageMainService } from './storageMainService.js';
-import { IUserDataProfile } from '../../userDataProfile/common/userDataProfile.js';
+import { IUserDataProfile, reviveProfile } from '../../userDataProfile/common/userDataProfile.js';
 import { reviveIdentifier, IAnyWorkspaceIdentifier } from '../../workspace/common/workspace.js';
+
+/**
+ * Revives the `URI`s of a profile explicitly (`URI.revive` accepts the marshalled and
+ * the structured-cloned form), keeping their scheme as sent.
+ */
+function reviveStorageProfile(profile: UriDto<IUserDataProfile>): IUserDataProfile {
+	return reviveProfile(profile, URI.revive(profile.location).scheme);
+}
 
 export class StorageDatabaseChannel extends Disposable implements IServerChannel {
 
@@ -77,7 +85,7 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 	listen(_: unknown, event: string, arg: IBaseSerializableStorageRequest): Event<any> {
 		switch (event) {
 			case 'onDidChangeStorage': {
-				const profile = arg.profile ? revive<IUserDataProfile>(arg.profile) : undefined;
+				const profile = arg.profile ? reviveStorageProfile(arg.profile) : undefined;
 
 				// Without profile: application or application-shared scope
 				if (!profile) {
@@ -107,7 +115,7 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	async call(_: unknown, command: string, arg: IBaseSerializableStorageRequest): Promise<any> {
-		const profile = arg.profile ? revive<IUserDataProfile>(arg.profile) : undefined;
+		const profile = arg.profile ? reviveStorageProfile(arg.profile) : undefined;
 		const workspace = reviveIdentifier(arg.workspace);
 		const applicationShared = arg.applicationShared;
 

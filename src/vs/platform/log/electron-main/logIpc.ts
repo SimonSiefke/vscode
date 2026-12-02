@@ -12,8 +12,8 @@ import { ILogger, ILoggerOptions, isLogLevel, log, LogLevel } from '../common/lo
 import { ILoggerMainService } from './loggerService.js';
 
 /**
- * Loggers send their file as a string over the structured-clone connection and as
- * `UriComponents` over the buffer based one.
+ * `LoggerChannelClient` sends log files as strings. Other callers may still send
+ * `UriComponents`.
  */
 function toLogFile(file: UriComponents | string): URI {
 	return typeof file === 'string' ? URI.parse(file) : URI.revive(file);
@@ -46,10 +46,10 @@ export class LoggerChannel extends Disposable implements IServerChannel {
 			case 'createLogger': this.createLogger(toLogFile(arg[0]), arg[1], arg[2]); return;
 			case 'log': return this.log(toLogFile(arg[0]), arg[1]);
 			case 'consoleLog': return this.consoleLog(arg[0], arg[1]);
-			case 'setLogLevel': return isLogLevel(arg[0]) ? this.loggerService.setLogLevel(arg[0]) : this.loggerService.setLogLevel(URI.revive(arg[0]), arg[1]);
-			case 'setVisibility': return this.loggerService.setVisibility(URI.revive(arg[0]), arg[1]);
-			case 'registerLogger': return this.loggerService.registerLogger({ ...arg[0], resource: URI.revive(arg[0].resource) }, arg[1]);
-			case 'deregisterLogger': return this.loggerService.deregisterLogger(URI.revive(arg[0]));
+			case 'setLogLevel': return isLogLevel(arg[0]) ? this.loggerService.setLogLevel(arg[0]) : this.loggerService.setLogLevel(toLogFile(arg[0]), arg[1]);
+			case 'setVisibility': return this.loggerService.setVisibility(toLogFile(arg[0]), arg[1]);
+			case 'registerLogger': return this.loggerService.registerLogger({ ...arg[0], resource: toLogFile(arg[0].resource) }, arg[1]);
+			case 'deregisterLogger': return this.loggerService.deregisterLogger(toLogFile(arg[0]));
 		}
 
 		throw new Error(`Call not found: ${command}`);

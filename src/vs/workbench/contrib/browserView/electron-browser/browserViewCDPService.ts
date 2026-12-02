@@ -22,8 +22,8 @@ export class BrowserViewCDPService extends Disposable implements IBrowserViewCDP
 		@IMainProcessService mainProcessService: IMainProcessService,
 	) {
 		super();
-		const channel = mainProcessService.getChannel(ipcBrowserViewGroupChannelName);
-		this._groupService = ProxyChannel.toService<IBrowserViewGroupService>(channel);
+		const channel = mainProcessService.getStructuredCloneChannel(ipcBrowserViewGroupChannelName);
+		this._groupService = ProxyChannel.toService<IBrowserViewGroupService>(channel, { disableMarshalling: true });
 	}
 
 	async createSessionGroup(browserId: string, network: IBrowserViewNetwork | undefined): Promise<string> {
