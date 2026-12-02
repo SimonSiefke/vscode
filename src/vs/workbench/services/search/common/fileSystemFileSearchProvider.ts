@@ -8,6 +8,7 @@ import { CancellationToken, CancellationTokenSource } from '../../../../base/com
 import { CancellationError } from '../../../../base/common/errors.js';
 import { createItemsByFuzzyScoreComparator, FuzzyScorerCache, IItemAccessor, prepareQuery } from '../../../../base/common/fuzzyScorer.js';
 import * as glob from '../../../../base/common/glob.js';
+import { hash } from '../../../../base/common/hash.js';
 import { Disposable, DisposableMap, DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { ResourceSet } from '../../../../base/common/map.js';
 import { basename, joinPath } from '../../../../base/common/resources.js';
@@ -16,9 +17,12 @@ import { FileType, hasFileRealpathCapability, IFileService } from '../../../../p
 import { IgnoreFile } from './ignoreFile.js';
 import { IFileQuery, IFolderQuery, ISearchComplete, ISearchResultProvider, ITextQuery, isFilePatternMatch, QueryGlobTester } from './search.js';
 
-/** A directory on the current walk, identified by its real path. */
+/** A directory on the current walk. */
 interface IAncestor {
-	readonly realpath: string;
+	readonly directory: URI;
+	/** Hash of the directory's entry names, so only matching listings need a real path. */
+	readonly listing: number;
+	realpath?: Promise<string | undefined>;
 	readonly parent: IAncestor | undefined;
 }
 
@@ -110,31 +114,33 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 			throw new Error(`No filesystem provider for ${folderQuery.folder.scheme}`);
 		}
 		const disposables = new DisposableStore();
-		const limiter = disposables.add(new Limiter<[[string, FileType][], string | undefined]>(16));
+		const limiter = disposables.add(new Limiter<[string, FileType][]>(16));
 		const tester = new QueryGlobTester(query, folderQuery);
 		const files: URI[] = [];
-		// Directory links can point back to a folder above them. Like the local
-		// search, skip a directory whose real path is one of its ancestors.
-		const realpath = hasFileRealpathCapability(provider)
-			? (directory: URI) => provider.realpath(directory).catch(() => undefined)
-			: () => Promise.resolve(undefined);
+		const realpath = hasFileRealpathCapability(provider) ? (directory: URI) => provider.realpath(directory).catch(() => undefined) : undefined;
 		const visit = async (directory: URI, relativeDirectory: string, ancestors: IAncestor | undefined, parentIgnore?: IgnoreFile, isParentExcluded = false): Promise<void> => {
 			if (token.isCancellationRequested) {
 				throw new CancellationError();
 			}
-			const [entries, directoryRealpath] = await limiter.queue(async () => {
+			const entries = await limiter.queue(async () => {
 				if (token.isCancellationRequested) {
 					throw new CancellationError();
 				}
-				return Promise.all([provider.readdir(directory), realpath(directory)]);
+				return provider.readdir(directory);
 			});
-			if (directoryRealpath !== undefined) {
+			if (realpath) {
+				// Like the local search, skip a directory link back to an ancestor. Such a
+				// link lists the same entries, so only then compare real paths.
+				const self: IAncestor = { directory, listing: hash(entries.map(([name]) => name).sort().join('/')), parent: ancestors };
 				for (let ancestor = ancestors; ancestor; ancestor = ancestor.parent) {
-					if (ancestor.realpath === directoryRealpath) {
-						return;
+					if (ancestor.listing === self.listing) {
+						const [ancestorRealpath, directoryRealpath] = await Promise.all([ancestor.realpath ??= realpath(ancestor.directory), self.realpath ??= realpath(directory)]);
+						if (directoryRealpath !== undefined && directoryRealpath === ancestorRealpath) {
+							return;
+						}
 					}
 				}
-				ancestors = { realpath: directoryRealpath, parent: ancestors };
+				ancestors = self;
 			}
 			let ignore = parentIgnore;
 			// Parent and global ignore files can be outside the host's granted query roots.

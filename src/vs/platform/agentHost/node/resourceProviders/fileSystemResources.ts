@@ -3,13 +3,14 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { open, unlink, type FileHandle } from 'fs/promises';
+import { open, realpath, unlink, type FileHandle } from 'fs/promises';
 import { ResourceQueue } from '../../../../base/common/async.js';
 import { decodeBase64, encodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
 import { toErrorMessage } from '../../../../base/common/errorMessage.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { getMediaOrTextMime } from '../../../../base/common/mime.js';
 import { Schemas } from '../../../../base/common/network.js';
+import { isWindows } from '../../../../base/common/platform.js';
 import { dirname as resourcesDirname, extUriBiasedIgnorePathCase } from '../../../../base/common/resources.js';
 import { hasKey } from '../../../../base/common/types.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -287,8 +288,7 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 		const uri = typeof params.uri === 'string' ? URI.parse(params.uri) : URI.revive(params.uri);
 		try {
 			const stat = await this._fileService.stat(uri);
-			// Report the real path, so clients can tell when two paths, such as
-			// a folder and a link back to it, are the same resource.
+			// Report the real path, so clients can tell a link from its target.
 			const resolved = params.followSymlinks === false ? uri : await this._realpath(uri);
 			let type: ResourceType;
 			if (stat.isSymbolicLink && params.followSymlinks === false) {
@@ -325,19 +325,17 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 	}
 
 	private async _realpath(uri: URI): Promise<URI> {
-		const provider = this._fileService.getProvider(uri.scheme);
-		if (!provider || !hasFileRealpathCapability(provider)) {
+		if (uri.scheme !== Schemas.file) {
 			return uri;
 		}
-		let realpath: string;
 		try {
-			realpath = await provider.realpath(uri);
+			// The native realpath resolves subst drives on Windows, so use the disk provider there.
+			const provider = isWindows ? this._fileService.getProvider(Schemas.file) : undefined;
+			return URI.file(provider && hasFileRealpathCapability(provider) ? await provider.realpath(uri) : await realpath(uri.fsPath));
 		} catch {
-			// The resource exists, but a dangling link has no real path.
+			// Report the requested URI when it has no real path, such as for a dangling link.
 			return uri;
 		}
-		// Providers return a path in the format of the operating system.
-		return uri.scheme === Schemas.file ? URI.file(realpath) : uri.with({ path: realpath });
 	}
 
 	async mkdir(params: ResourceMkdirParams): Promise<ResourceMkdirResult> {

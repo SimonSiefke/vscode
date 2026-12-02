@@ -227,6 +227,7 @@ suite('FileSystemFileSearchProvider', () => {
 	test('skips directory links back to a parent folder but follows other links', async () => {
 		// `src/self` and `src/again` link to the root, `docs` links to `lib`.
 		const links = new Map([['/src/self', ''], ['/src/again', ''], ['/docs', '/lib']]);
+		const realpaths: string[] = [];
 		const realpath = (path: string) => {
 			let relative = path.slice(root.path.length);
 			for (let changed = true; changed;) {
@@ -245,6 +246,7 @@ suite('FileSystemFileSearchProvider', () => {
 				return super.capabilities | FileSystemProviderCapabilities.FileRealpath;
 			}
 			async realpath(resource: URI): Promise<string> {
+				realpaths.push(resource.path.slice(root.path.length) || '/');
 				return realpath(resource.path);
 			}
 			override async readdir(resource: URI): Promise<[string, FileType][]> {
@@ -264,13 +266,17 @@ suite('FileSystemFileSearchProvider', () => {
 		const { search, query } = await setup({ '.git/HEAD': '', 'src/index.ts': '', 'lib/util.ts': '' }, provider);
 
 		const all = await search.fileSearch(query);
+		const allRealpaths = realpaths.splice(0).sort();
 		const repositories = await search.fileSearch({ ...query, includePattern: { '**/.git/HEAD': true } });
 
 		assert.deepStrictEqual({
 			all: all.results.map(match => match.resource.path.slice(root.path.length)).sort(),
+			// Only the links list the same entries as an ancestor.
+			allRealpaths,
 			repositories: repositories.results.map(match => match.resource.path.slice(root.path.length)),
 		}, {
 			all: ['/.git/HEAD', '/docs/util.ts', '/lib/util.ts', '/src/index.ts'],
+			allRealpaths: ['/', '/src/again', '/src/self'],
 			repositories: ['/.git/HEAD'],
 		});
 	});
