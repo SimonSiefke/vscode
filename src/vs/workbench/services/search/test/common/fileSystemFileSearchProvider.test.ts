@@ -280,4 +280,21 @@ suite('FileSystemFileSearchProvider', () => {
 			repositories: ['/.git/HEAD'],
 		});
 	});
+
+	test('does not skip a directory whose listing matches an ancestor when real paths are unavailable', async () => {
+		// `dup` and `dup/sub` list the same entries, but neither is a link.
+		const provider = disposables.add(new class extends InMemoryFileSystemProvider implements IFileSystemProviderWithFileRealpathCapability {
+			override get capabilities() {
+				return super.capabilities | FileSystemProviderCapabilities.FileRealpath;
+			}
+			async realpath(): Promise<string> {
+				throw createFileSystemProviderError('No real path', FileSystemProviderErrorCode.Unavailable);
+			}
+		}());
+		const { search, query } = await setup({ 'dup/sub/sub/deep.ts': '' }, provider);
+
+		const result = await search.fileSearch(query);
+
+		assert.deepStrictEqual(result.results.map(match => match.resource.path.slice(root.path.length)), ['/dup/sub/sub/deep.ts']);
+	});
 });
