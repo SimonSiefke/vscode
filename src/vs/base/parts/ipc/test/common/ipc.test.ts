@@ -790,7 +790,7 @@ suite('Base IPC', function () {
 		assert.strictEqual(await (view.count as unknown as (values: string) => Promise<number>)('1,2,3'), 3);
 		assert.strictEqual(view.greet, view.greet, 'bound methods are cached');
 
-		const channel = ProxyChannel.fromService(view, store.add(new DisposableStore()), { disableMarshalling: true });
+		const channel = ProxyChannel.fromService(view, store.add(new DisposableStore()), { enableMarshalling: false });
 		const events: string[] = [];
 		store.add(channel.listen<string>(undefined, 'onDidChange')(e => events.push(e)));
 		onDidChange.fire('changed');

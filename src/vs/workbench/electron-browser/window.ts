@@ -415,7 +415,7 @@ export class NativeWindow extends BaseWindow {
 				...await this.unattendedRestartService.canRestartUnattended(),
 				enabled: this.configurationService.getValue<boolean>(RESTART_WHEN_IDLE_SETTING) === true
 			})
-		} satisfies IUnattendedRestartReadinessProvider, this._store, { disableMarshalling: true }));
+		} satisfies IUnattendedRestartReadinessProvider, this._store, { enableMarshalling: false }));
 		this._register(this.unattendedRestartService.registerParticipant({
 			check: () => this.pendingWaitMarkerFiles > 0 ? 'cli.waitingForEditorClose' : undefined
 		}));

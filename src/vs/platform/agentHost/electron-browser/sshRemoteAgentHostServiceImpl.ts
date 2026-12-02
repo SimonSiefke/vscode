@@ -573,7 +573,7 @@ export class SSHRemoteAgentHostService extends Disposable implements ISSHRemoteA
 
 		this._mainService = ProxyChannel.toService<ISSHRemoteAgentHostMainService>(
 			sharedProcessService.getStructuredCloneChannel(SSH_REMOTE_AGENT_HOST_CHANNEL),
-			{ disableMarshalling: true }
+			{ enableMarshalling: false }
 		);
 		this._connectionFactory = this._register(new SSHConnectionFactory(
 			this._storageService,

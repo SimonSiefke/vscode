@@ -435,7 +435,7 @@ export class WSLRemoteAgentHostService extends Disposable implements IWSLRemoteA
 
 		this._mainService = ProxyChannel.toService<IWSLRemoteAgentHostMainService>(
 			sharedProcessService.getStructuredCloneChannel(WSL_REMOTE_AGENT_HOST_CHANNEL),
-			{ disableMarshalling: true }
+			{ enableMarshalling: false }
 		);
 
 		this.onDidReportConnectProgress = Event.any(this._mainService.onDidReportConnectProgress, this._onDidReportLocalConnectProgress.event);

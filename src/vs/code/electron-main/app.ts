@@ -820,7 +820,7 @@ export class CodeApplication extends Disposable {
 		this._register(appInstantiationService.createInstance(UnattendedRestartScheduler, {
 			getWindowReadiness: window => ProxyChannel.toService<IUnattendedRestartReadinessProvider>(
 				mainProcessElectronStructuredCloneServer.getChannel(UnattendedRestartChannelName, client => client.ctx === `window:${window.id}`),
-				{ disableMarshalling: true }
+				{ enableMarshalling: false }
 			).canRestartUnattended()
 		}));
 
@@ -1409,15 +1409,15 @@ export class CodeApplication extends Disposable {
 		const disposables = this._register(new DisposableStore());
 
 		// Windows reach most channels over the structured-clone connection. Services there
-		// convert what they send and receive explicitly, so marshalling is disabled.
+		// convert what they send and receive explicitly, so they run with `enableMarshalling: false`.
 		const registerStructuredCloneService = (channelName: string, service: unknown, options?: ProxyChannel.ICreateServiceChannelOptions) => {
-			mainProcessElectronStructuredCloneServer.registerChannel(channelName, ProxyChannel.fromService(service, disposables, { ...options, disableMarshalling: true }));
+			mainProcessElectronStructuredCloneServer.registerChannel(channelName, ProxyChannel.fromService(service, disposables, { ...options, enableMarshalling: false }));
 		};
 
-		const launchChannel = ProxyChannel.fromService(accessor.get(ILaunchMainService), disposables, { disableMarshalling: true });
+		const launchChannel = ProxyChannel.fromService(accessor.get(ILaunchMainService), disposables, { enableMarshalling: false });
 		this.mainProcessNodeIpcServer.registerChannel('launch', launchChannel);
 
-		const diagnosticsChannel = ProxyChannel.fromService(accessor.get(IDiagnosticsMainService), disposables, { disableMarshalling: true });
+		const diagnosticsChannel = ProxyChannel.fromService(accessor.get(IDiagnosticsMainService), disposables, { enableMarshalling: false });
 		this.mainProcessNodeIpcServer.registerChannel('diagnostics', diagnosticsChannel);
 
 		// Policies (main & shared process)

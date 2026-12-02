@@ -21,7 +21,7 @@ export class NativeWorkspacesService implements IWorkspacesService {
 		@INativeHostService nativeHostService: INativeHostService,
 		@ILogService logService: ILogService
 	) {
-		const service = ProxyChannel.toService<IWorkspacesService>(mainProcessService.getStructuredCloneChannel('workspaces'), { context: nativeHostService.windowId, disableMarshalling: true });
+		const service = ProxyChannel.toService<IWorkspacesService>(mainProcessService.getStructuredCloneChannel('workspaces'), { context: nativeHostService.windowId, enableMarshalling: false });
 		return toStructuredCloneWorkspacesClient(service, logService);
 	}
 }

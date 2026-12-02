@@ -260,7 +260,7 @@ export class DesktopMain extends Disposable {
 
 
 		// Sign
-		const signService = ProxyChannel.toService<ISignService>(mainProcessService.getStructuredCloneChannel('sign'), { disableMarshalling: true });
+		const signService = ProxyChannel.toService<ISignService>(mainProcessService.getStructuredCloneChannel('sign'), { enableMarshalling: false });
 		serviceCollection.set(ISignService, signService);
 
 		// Files

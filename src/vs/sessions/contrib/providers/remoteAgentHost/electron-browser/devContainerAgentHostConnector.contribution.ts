@@ -590,9 +590,9 @@ export class DevContainerAgentHostConnector extends Disposable implements IDevCo
 		super();
 		this._mainService = ProxyChannel.toService<IDevContainerAgentHostMainService>(
 			sharedProcessService.getStructuredCloneChannel(DEV_CONTAINER_AGENT_HOST_CHANNEL),
-			{ disableMarshalling: true }
+			{ enableMarshalling: false }
 		);
-		this._clientForwardingService = toStructuredCloneAgentHostClientForwardingClient(ProxyChannel.toService<IAgentHostClientForwardingMainService>(sharedProcessService.getStructuredCloneChannel(AGENT_HOST_CLIENT_FORWARDING_CHANNEL), { disableMarshalling: true }));
+		this._clientForwardingService = toStructuredCloneAgentHostClientForwardingClient(ProxyChannel.toService<IAgentHostClientForwardingMainService>(sharedProcessService.getStructuredCloneChannel(AGENT_HOST_CLIENT_FORWARDING_CHANNEL), { enableMarshalling: false }));
 	}
 
 	async isAvailable(workspaceUri: URI): Promise<boolean> {

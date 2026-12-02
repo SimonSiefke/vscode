@@ -43,7 +43,7 @@ export class NativeKeyboardLayoutService extends Disposable implements INativeKe
 		@IMainProcessService mainProcessService: IMainProcessService
 	) {
 		super();
-		this._keyboardLayoutService = ProxyChannel.toService<IBaseNativeKeyboardLayoutService>(mainProcessService.getStructuredCloneChannel('keyboardLayout'), { disableMarshalling: true });
+		this._keyboardLayoutService = ProxyChannel.toService<IBaseNativeKeyboardLayoutService>(mainProcessService.getStructuredCloneChannel('keyboardLayout'), { enableMarshalling: false });
 		this._initPromise = null;
 		this._keyboardMapping = null;
 		this._keyboardLayoutInfo = null;

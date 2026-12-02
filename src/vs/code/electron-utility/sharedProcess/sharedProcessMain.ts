@@ -466,9 +466,9 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 	private initChannels(accessor: ServicesAccessor): void {
 
 		// Windows reach most channels over the structured-clone connection. Services there
-		// convert what they send and receive explicitly, so marshalling is disabled.
+		// convert what they send and receive explicitly, so they run with `enableMarshalling: false`.
 		const registerStructuredCloneService = (channelName: string, service: unknown, options?: ProxyChannel.ICreateServiceChannelOptions) => {
-			this.structuredCloneServer.registerChannel(channelName, ProxyChannel.fromService(service, this._store, { ...options, disableMarshalling: true }));
+			this.structuredCloneServer.registerChannel(channelName, ProxyChannel.fromService(service, this._store, { ...options, enableMarshalling: false }));
 		};
 
 		const instantiationService = accessor.get(IInstantiationService);

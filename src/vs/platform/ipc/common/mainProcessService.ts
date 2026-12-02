@@ -16,7 +16,7 @@ export interface IMainProcessService extends IRemoteService {
 	 * messages (see `IStructuredCloneMessagePassingProtocol`). Its calls, results and
 	 * events carry structured-cloneable data only: callers convert for example a `URI`
 	 * to a string or a `VSBuffer` to a `Uint8Array`, and the receiving side converts
-	 * them back. `ProxyChannel`s on it disable marshalling, so nothing walks messages.
+	 * them back. `ProxyChannel`s on it run with `enableMarshalling: false`, so nothing walks messages.
 	 *
 	 * Only windows have this connection.
 	 */

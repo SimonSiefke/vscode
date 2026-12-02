@@ -39,7 +39,7 @@ export class NativeHostService implements INativeHostService {
 			return ProxyChannel.toService<INativeHostService>(mainProcessService.getChannel('nativeHost'), options);
 		}
 
-		const service = ProxyChannel.toService<INativeHostService>(mainProcessService.getStructuredCloneChannel('nativeHost'), { ...options, disableMarshalling: true });
+		const service = ProxyChannel.toService<INativeHostService>(mainProcessService.getStructuredCloneChannel('nativeHost'), { ...options, enableMarshalling: false });
 		return toStructuredCloneNativeHostClient(service);
 	}
 }

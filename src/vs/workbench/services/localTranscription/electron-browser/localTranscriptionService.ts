@@ -90,7 +90,7 @@ export class LocalTranscriptionService extends Disposable {
 		this._worker.value = worker;
 
 		const channel = worker.client.getChannel(localTranscriptionChannelName);
-		const proxy = ProxyChannel.toService<ILocalTranscriptionService>(channel, { disableMarshalling: true });
+		const proxy = ProxyChannel.toService<ILocalTranscriptionService>(channel, { enableMarshalling: false });
 		this._workerEvents.clear();
 		this._workerEvents.add(proxy.onDidChangeModelStatus(status => this._onDidChangeModelStatus.fire(status)));
 		this._workerEvents.add(proxy.onDidTranscribe(result => this._onDidTranscribe.fire(result)));
@@ -106,7 +106,7 @@ export class LocalTranscriptionService extends Disposable {
 
 	private _getProxy(): ILocalTranscriptionService {
 		if (!this._proxy) {
-			this._proxy = ProxyChannel.toService<ILocalTranscriptionService>(this._getChannel(), { disableMarshalling: true });
+			this._proxy = ProxyChannel.toService<ILocalTranscriptionService>(this._getChannel(), { enableMarshalling: false });
 		}
 		return this._proxy;
 	}

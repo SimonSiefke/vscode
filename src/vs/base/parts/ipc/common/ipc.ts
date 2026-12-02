@@ -1266,11 +1266,11 @@ export namespace ProxyChannel {
 	export interface IProxyOptions {
 
 		/**
-		 * Disables automatic marshalling of `URI`.
-		 * If marshalling is disabled, `UriComponents`
-		 * must be used instead.
+		 * Whether `URI`s are marshalled automatically (default `true`): arguments
+		 * and results are walked and revived. Without marshalling, `UriComponents`
+		 * or explicitly converted values must be used instead.
 		 */
-		disableMarshalling?: boolean;
+		enableMarshalling?: boolean;
 	}
 
 	export interface ICreateServiceChannelOptions extends IProxyOptions {
@@ -1283,7 +1283,7 @@ export namespace ProxyChannel {
 
 	export function fromService<TContext>(service: unknown, disposables: DisposableStore, options?: ICreateServiceChannelOptions): IServerChannel<TContext> {
 		const handler = service as { [key: string]: unknown };
-		const disableMarshalling = options?.disableMarshalling;
+		const enableMarshalling = options?.enableMarshalling ?? true;
 		const unbufferedEvents = options?.unbufferedEvents ? new Set(options.unbufferedEvents) : undefined;
 
 		// Buffer any event that should be supported by
@@ -1330,8 +1330,8 @@ export namespace ProxyChannel {
 				const target = handler[command];
 				if (typeof target === 'function') {
 
-					// Revive unless marshalling disabled
-					if (!disableMarshalling && Array.isArray(args)) {
+					// Revive when marshalling is enabled
+					if (enableMarshalling && Array.isArray(args)) {
 						for (let i = 0; i < args.length; i++) {
 							args[i] = revive(args[i]);
 						}
@@ -1365,7 +1365,7 @@ export namespace ProxyChannel {
 	}
 
 	export function toService<T extends object>(channel: IChannel, options?: ICreateProxyServiceOptions): T {
-		const disableMarshalling = options?.disableMarshalling;
+		const enableMarshalling = options?.enableMarshalling ?? true;
 
 		return new Proxy({}, {
 			get(_target: T, propKey: PropertyKey) {
@@ -1406,8 +1406,8 @@ export namespace ProxyChannel {
 
 						const result = await channel.call(propKey, methodArgs);
 
-						// Revive unless marshalling disabled
-						if (!disableMarshalling) {
+						// Revive when marshalling is enabled
+						if (enableMarshalling) {
 							return revive(result);
 						}
 

@@ -50,8 +50,8 @@ suite('Workspaces IPC (structured clone)', () => {
 			getRecentlyOpened: async () => recentlyOpened,
 			getDirtyWorkspaces: async () => [{ workspace }, { folderUri, remoteAuthority: 'remote' }] satisfies Array<IWorkspaceBackupInfo | IFolderBackupInfo>,
 		};
-		const serverChannel = ProxyChannel.fromService(toStructuredCloneWorkspacesService(mainService, new NullLogService()), store.add(new DisposableStore()), { disableMarshalling: true });
-		const proxy = ProxyChannel.toService<IWorkspacesService>(toStructuredCloneChannel(serverChannel), { context: 7, disableMarshalling: true });
+		const serverChannel = ProxyChannel.fromService(toStructuredCloneWorkspacesService(mainService, new NullLogService()), store.add(new DisposableStore()), { enableMarshalling: false });
+		const proxy = ProxyChannel.toService<IWorkspacesService>(toStructuredCloneChannel(serverChannel), { context: 7, enableMarshalling: false });
 		return { client: toStructuredCloneWorkspacesClient(proxy, new NullLogService()), received, recentlyOpened };
 	}
 

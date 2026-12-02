@@ -29,7 +29,7 @@ export class NativeMcpDiscovery extends NativeFilesystemMcpDiscovery {
 
 	public override start(): void {
 		const service = ProxyChannel.toService<INativeMcpDiscoveryHelperService>(
-			this.mainProcess.getStructuredCloneChannel(NativeMcpDiscoveryHelperChannelName), { disableMarshalling: true });
+			this.mainProcess.getStructuredCloneChannel(NativeMcpDiscoveryHelperChannelName), { enableMarshalling: false });
 
 		service.load().then(
 			data => this.setDetails(data),

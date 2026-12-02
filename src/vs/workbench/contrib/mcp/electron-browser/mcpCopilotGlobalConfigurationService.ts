@@ -23,7 +23,7 @@ export class NativeMcpCopilotGlobalConfigurationService extends McpCopilotGlobal
 	}
 
 	protected override async loadLocalDiscoveryData(): Promise<INativeMcpDiscoveryData> {
-		const data = await ProxyChannel.toService<INativeMcpDiscoveryHelperService>(this._mainProcessService.getStructuredCloneChannel(NativeMcpDiscoveryHelperChannelName), { disableMarshalling: true }).load();
+		const data = await ProxyChannel.toService<INativeMcpDiscoveryHelperService>(this._mainProcessService.getStructuredCloneChannel(NativeMcpDiscoveryHelperChannelName), { enableMarshalling: false }).load();
 		return {
 			platform: data.platform,
 			homedir: URI.revive(data.homedir),

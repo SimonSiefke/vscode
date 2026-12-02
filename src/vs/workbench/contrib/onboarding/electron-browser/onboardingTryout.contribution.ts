@@ -26,7 +26,7 @@ class NativeOnboardingTryoutHandoffService implements IOnboardingTryoutHandoffSe
 		@IMainProcessService mainProcessService: IMainProcessService,
 		@INativeWorkbenchEnvironmentService environmentService: INativeWorkbenchEnvironmentService,
 	) {
-		this.proxy = ProxyChannel.toService(mainProcessService.getStructuredCloneChannel(ONBOARDING_TRYOUT_CHANNEL), { context: environmentService.window.id, disableMarshalling: true });
+		this.proxy = ProxyChannel.toService(mainProcessService.getStructuredCloneChannel(ONBOARDING_TRYOUT_CHANNEL), { context: environmentService.window.id, enableMarshalling: false });
 	}
 
 	open(request: IOnboardingTryoutWindowRequest): Promise<OnboardingTryoutWindowRequestResult> {

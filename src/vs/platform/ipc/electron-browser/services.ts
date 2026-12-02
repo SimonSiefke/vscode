@@ -28,7 +28,7 @@ abstract class RemoteServiceStub<T extends object> {
 		}
 
 		// Structured-clone channels never walk messages to revive them
-		return ProxyChannel.toService(channel, options?.structuredClone ? { ...options.proxyOptions, disableMarshalling: true } : options?.proxyOptions);
+		return ProxyChannel.toService(channel, options?.structuredClone ? { ...options.proxyOptions, enableMarshalling: false } : options?.proxyOptions);
 	}
 }
 
