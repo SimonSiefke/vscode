@@ -6,7 +6,7 @@
 import { Emitter, Event } from '../../../base/common/event.js';
 import { cloneAndChange } from '../../../base/common/objects.js';
 import { URI, UriComponents } from '../../../base/common/uri.js';
-import { DefaultURITransformer, IURITransformer, transformAndReviveIncomingURIs } from '../../../base/common/uriIpc.js';
+import { IURITransformer } from '../../../base/common/uriIpc.js';
 import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import {
 	IExtensionIdentifier, IExtensionTipsService, IGalleryExtension, ILocalExtension, IExtensionsControlManifest, InstallOptions,
@@ -30,15 +30,21 @@ function transformOutgoingURI(uri: URI, transformer: IURITransformer | null): UR
 	return transformer ? transformer.transformOutgoingURI(uri) : uri;
 }
 
+/**
+ * Revives the `URI`s of an extension explicitly, so that this works for marshalled
+ * and for structured-cloned extensions, without walking the extension.
+ */
 function transformIncomingExtension(extension: ILocalExtension, transformer: IURITransformer | null): ILocalExtension {
-	transformer = transformer ? transformer : DefaultURITransformer;
-	const manifest = extension.manifest;
-	const transformed = transformAndReviveIncomingURIs({ ...extension, ...{ manifest: undefined } }, transformer);
-	return { ...transformed, ...{ manifest } };
+	return {
+		...extension,
+		location: transformIncomingURI(extension.location, transformer),
+		readmeUrl: transformIncomingURI(extension.readmeUrl, transformer),
+		changelogUrl: transformIncomingURI(extension.changelogUrl, transformer),
+	};
 }
 
 function transformIncomingOptions<O extends { profileLocation?: UriComponents }>(options: O | undefined, transformer: IURITransformer | null): O | undefined {
-	return options?.profileLocation ? transformAndReviveIncomingURIs(options, transformer ?? DefaultURITransformer) : options;
+	return options?.profileLocation ? { ...options, profileLocation: transformIncomingURI(options.profileLocation, transformer) } : options;
 }
 
 function transformOutgoingExtension(extension: ILocalExtension, transformer: IURITransformer | null): ILocalExtension {

@@ -572,7 +572,8 @@ export class SSHRemoteAgentHostService extends Disposable implements ISSHRemoteA
 		super();
 
 		this._mainService = ProxyChannel.toService<ISSHRemoteAgentHostMainService>(
-			sharedProcessService.getChannel(SSH_REMOTE_AGENT_HOST_CHANNEL),
+			sharedProcessService.getStructuredCloneChannel(SSH_REMOTE_AGENT_HOST_CHANNEL),
+			{ disableMarshalling: true }
 		);
 		this._connectionFactory = this._register(new SSHConnectionFactory(
 			this._storageService,
@@ -727,11 +728,11 @@ export class SSHRemoteAgentHostService extends Disposable implements ISSHRemoteA
 	}
 
 	async ensureUserSSHConfig(): Promise<URI> {
-		return this._mainService.ensureUserSSHConfig();
+		return URI.revive(await this._mainService.ensureUserSSHConfig());
 	}
 
 	async listSSHConfigFiles(): Promise<URI[]> {
-		return this._mainService.listSSHConfigFiles();
+		return (await this._mainService.listSSHConfigFiles()).map(uri => URI.revive(uri));
 	}
 
 	async resolveSSHConfig(host: string): Promise<ISSHResolvedConfig> {

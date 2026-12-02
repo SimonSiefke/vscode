@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IChecksumService } from '../../../../platform/checksum/common/checksumService.js';
+import { ChecksumChannelClient, IChecksumService } from '../../../../platform/checksum/common/checksumService.js';
 import { registerSharedProcessRemoteService } from '../../../../platform/ipc/electron-browser/services.js';
 
-registerSharedProcessRemoteService(IChecksumService, 'checksum');
+registerSharedProcessRemoteService(IChecksumService, 'checksum', { channelClientCtor: ChecksumChannelClient, structuredClone: true });

@@ -68,7 +68,7 @@ import { NativePluginGitCommandService } from './pluginGitCommandService.js';
 // `IPluginGitService` interface for the full per-flavor wiring.
 registerSingleton(IPluginGitService, NativePluginGitCommandService, InstantiationType.Delayed);
 registerSingleton(IAgentHostEditorActivityService, AgentHostEditorActivity, InstantiationType.Delayed);
-registerSharedProcessRemoteService(ILocalGitService, 'localGit');
+registerSharedProcessRemoteService(ILocalGitService, 'localGit', { structuredClone: true });
 
 class ChatCommandLineHandler extends Disposable {
 

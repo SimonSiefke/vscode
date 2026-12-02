@@ -6,4 +6,4 @@
 import { registerSharedProcessRemoteService } from '../../ipc/electron-browser/services.js';
 import { agentHostMcpOAuthMetadataChannelName, IAgentHostMcpOAuthMetadataService } from '../common/agentHostMcpOAuthMetadataService.js';
 
-registerSharedProcessRemoteService(IAgentHostMcpOAuthMetadataService, agentHostMcpOAuthMetadataChannelName);
+registerSharedProcessRemoteService(IAgentHostMcpOAuthMetadataService, agentHostMcpOAuthMetadataChannelName, { structuredClone: true });

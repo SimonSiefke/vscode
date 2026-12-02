@@ -11,15 +11,15 @@ import { combinedDisposable, Disposable, toDisposable } from '../../../base/comm
 import { Schemas } from '../../../base/common/network.js';
 import { URI } from '../../../base/common/uri.js';
 import { Emitter } from '../../../base/common/event.js';
-import { ProxyChannel, StaticRouter } from '../../../base/parts/ipc/common/ipc.js';
-import { IClientConnectionFilter, Server as UtilityProcessMessagePortServer, once } from '../../../base/parts/ipc/node/ipc.mp.js';
+import { IChannelServer, ProxyChannel, StaticRouter } from '../../../base/parts/ipc/common/ipc.js';
+import { IClientConnectionFilter, Server as UtilityProcessMessagePortServer, StructuredCloneServer as UtilityProcessStructuredCloneMessagePortServer, once } from '../../../base/parts/ipc/node/ipc.mp.js';
 import { CodeCacheCleaner } from './contrib/codeCacheCleaner.js';
 import { LanguagePackCachedDataCleaner } from './contrib/languagePackCachedDataCleaner.js';
 import { LocalizationsUpdater } from './contrib/localizationsUpdater.js';
 import { LogsDataCleaner } from './contrib/logsDataCleaner.js';
 import { UnusedWorkspaceStorageDataCleaner } from './contrib/storageDataCleaner.js';
 import { AgentHostMcpOAuthMetadataService, agentHostMcpOAuthMetadataChannelName } from '../../../platform/agentHost/common/agentHostMcpOAuthMetadataService.js';
-import { IChecksumService } from '../../../platform/checksum/common/checksumService.js';
+import { IChecksumService, toStructuredCloneChecksumService } from '../../../platform/checksum/common/checksumService.js';
 import { ChecksumService } from '../../../platform/checksum/node/checksumService.js';
 import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
 import { ConfigurationService } from '../../../platform/configuration/common/configurationService.js';
@@ -94,9 +94,9 @@ import { ExtensionsScannerService } from '../../../platform/extensionManagement/
 import { ISSHRemoteAgentHostMainService, SSH_REMOTE_AGENT_HOST_CHANNEL } from '../../../platform/agentHost/common/sshRemoteAgentHost.js';
 import { SSHRemoteAgentHostMainService } from '../../../platform/agentHost/node/sshRemoteAgentHostService.js';
 import { DEV_CONTAINER_AGENT_HOST_CHANNEL, IDevContainerAgentHostMainService } from '../../../platform/agentHost/common/devContainerAgentHost.js';
-import { createDevContainerAgentHostChannel } from '../../../platform/agentHost/common/devContainerAgentHostIpc.js';
+import { createDevContainerAgentHostChannel, devContainerAgentHostUnbufferedEvents } from '../../../platform/agentHost/common/devContainerAgentHostIpc.js';
 import { DevContainerAgentHostMainService } from '../../../platform/agentHost/node/devContainerAgentHostService.js';
-import { AGENT_HOST_CLIENT_FORWARDING_CHANNEL, IAgentHostClientForwardingMainService } from '../../../platform/agentHost/common/agentHostClientForwardingMainService.js';
+import { AGENT_HOST_CLIENT_FORWARDING_CHANNEL, IAgentHostClientForwardingMainService, toStructuredCloneAgentHostClientForwardingService } from '../../../platform/agentHost/common/agentHostClientForwardingMainService.js';
 import { AgentHostClientForwardingMainService } from '../../../platform/agentHost/node/agentHostClientForwardingMainService.js';
 import { IWSLRemoteAgentHostMainService, WSL_REMOTE_AGENT_HOST_CHANNEL } from '../../../platform/agentHost/common/wslRemoteAgentHost.js';
 import { WSLRemoteAgentHostMainService } from '../../../platform/agentHost/node/wslRemoteAgentHostService.js';
@@ -129,7 +129,7 @@ import { IRemoteSocketFactoryService, RemoteSocketFactoryService } from '../../.
 import { RemoteConnectionType } from '../../../platform/remote/common/remoteAuthorityResolver.js';
 import { nodeSocketFactory } from '../../../platform/remote/node/nodeSocketFactory.js';
 import { NativeEnvironmentService } from '../../../platform/environment/node/environmentService.js';
-import { SharedProcessRawConnection, SharedProcessLifecycle } from '../../../platform/sharedProcess/common/sharedProcess.js';
+import { SharedProcessRawConnection, SharedProcessLifecycle, SharedProcessStructuredCloneChannelConnection } from '../../../platform/sharedProcess/common/sharedProcess.js';
 import { getOSReleaseInfo } from '../../../base/node/osReleaseInfo.js';
 import { getDesktopEnvironment } from '../../../base/common/desktopEnvironmentInfo.js';
 import { getCodeDisplayProtocol, getDisplayProtocol } from '../../../base/node/osDisplayProtocolInfo.js';
@@ -160,7 +160,21 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 
 	private readonly server = this._register(new UtilityProcessMessagePortServer(this));
 
+	// Windows reach most channels over a structured-clone connection
+	private readonly onDidWindowConnectStructuredClone = this._register(new Emitter<MessagePortMain>());
+	private readonly structuredCloneServer = this._register(new UtilityProcessStructuredCloneMessagePortServer(this.onDidWindowConnectStructuredClone.event));
+
 	private lifecycleService: SharedProcessLifecycleService | undefined = undefined;
+
+	/**
+	 * Registers channels with plain data on both servers that windows connect to.
+	 */
+	private readonly windowServers: IChannelServer<string> = {
+		registerChannel: (channelName, channel) => {
+			this.server.registerChannel(channelName, channel);
+			this.structuredCloneServer.registerChannel(channelName, channel);
+		}
+	};
 
 	private readonly onDidWindowConnectRaw = this._register(new Emitter<MessagePortMain>());
 
@@ -360,7 +374,7 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 			appenders.push(nullAppender);
 		}
 
-		this.server.registerChannel('telemetryAppender', new TelemetryAppenderChannel(appenders));
+		this.windowServers.registerChannel('telemetryAppender', new TelemetryAppenderChannel(appenders));
 		services.set(ITelemetryService, telemetryService);
 		services.set(IGitHubService, this._register(new SharedProcessGitHubService(nativeHostService, configurationService, environmentService, productService, logService, telemetryService)));
 
@@ -377,13 +391,13 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 
 		// MCP Management
 		services.set(IAllowedMcpServersService, new SyncDescriptor(AllowedMcpServersService, undefined, true));
-		services.set(IMcpGalleryManifestService, new McpGalleryManifestIPCService(this.server));
+		services.set(IMcpGalleryManifestService, new McpGalleryManifestIPCService(this.windowServers));
 		services.set(IMcpGalleryService, new SyncDescriptor(McpGalleryService, undefined, true));
 		services.set(IMcpResourceScannerService, new SyncDescriptor(McpResourceScannerService, undefined, true));
 		services.set(IMcpManagementService, new SyncDescriptor(McpManagementService, undefined, true));
 
 		// Extension Gallery
-		services.set(IExtensionGalleryManifestService, new ExtensionGalleryManifestIPCService(this.server, logService, productService));
+		services.set(IExtensionGalleryManifestService, new ExtensionGalleryManifestIPCService(this.windowServers, logService, productService));
 		services.set(IExtensionGalleryService, new SyncDescriptor(ExtensionGalleryService, undefined, true));
 
 		// Extension Tips
@@ -451,21 +465,32 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 
 	private initChannels(accessor: ServicesAccessor): void {
 
+		// Windows reach most channels over the structured-clone connection. Services there
+		// convert what they send and receive explicitly, so marshalling is disabled.
+		const registerStructuredCloneService = (channelName: string, service: unknown, options?: ProxyChannel.ICreateServiceChannelOptions) => {
+			this.structuredCloneServer.registerChannel(channelName, ProxyChannel.fromService(service, this._store, { ...options, disableMarshalling: true }));
+		};
+
 		const instantiationService = accessor.get(IInstantiationService);
 		this._register(registerGitHubChannel(this.server, accessor.get(IGitHubService)));
-		this.server.registerChannel(agentHostMcpOAuthMetadataChannelName, ProxyChannel.fromService(instantiationService.createInstance(AgentHostMcpOAuthMetadataService), this._store));
+		const agentHostMcpOAuthMetadataService = instantiationService.createInstance(AgentHostMcpOAuthMetadataService);
+		this.server.registerChannel(agentHostMcpOAuthMetadataChannelName, ProxyChannel.fromService(agentHostMcpOAuthMetadataService, this._store));
+		registerStructuredCloneService(agentHostMcpOAuthMetadataChannelName, agentHostMcpOAuthMetadataService);
 
 		// Extensions Management
 		const channel = new ExtensionManagementChannel(accessor.get(IExtensionManagementService), () => null);
 		this.server.registerChannel('extensions', channel);
+		this.structuredCloneServer.registerChannel('extensions', channel);
 
 		// Mcp Management
 		const mcpManagementChannel = new McpManagementChannel(accessor.get(IMcpManagementService), () => null);
 		this.server.registerChannel('mcpManagement', mcpManagementChannel);
+		this.structuredCloneServer.registerChannel('mcpManagement', mcpManagementChannel);
 
 		// Language Packs
 		const languagePacksChannel = ProxyChannel.fromService(accessor.get(ILanguagePackService), this._store);
 		this.server.registerChannel('languagePacks', languagePacksChannel);
+		registerStructuredCloneService('languagePacks', accessor.get(ILanguagePackService));
 
 		// Diagnostics
 		const diagnosticsChannel = ProxyChannel.fromService(accessor.get(IDiagnosticsService), this._store);
@@ -474,28 +499,33 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 		// Extension Tips
 		const extensionTipsChannel = new ExtensionTipsChannel(accessor.get(IExtensionTipsService));
 		this.server.registerChannel('extensionTipsService', extensionTipsChannel);
+		this.structuredCloneServer.registerChannel('extensionTipsService', extensionTipsChannel);
 
 		// Checksum
 		const checksumChannel = ProxyChannel.fromService(accessor.get(IChecksumService), this._store);
 		this.server.registerChannel('checksum', checksumChannel);
+		registerStructuredCloneService('checksum', toStructuredCloneChecksumService(accessor.get(IChecksumService)));
 
 		// Profiling
 		const profilingChannel = ProxyChannel.fromService(accessor.get(IV8InspectProfilingService), this._store);
 		this.server.registerChannel('v8InspectProfiling', profilingChannel);
+		registerStructuredCloneService('v8InspectProfiling', accessor.get(IV8InspectProfilingService));
 
 		// Settings Sync
 		const userDataSyncMachineChannel = ProxyChannel.fromService(accessor.get(IUserDataSyncMachinesService), this._store);
 		this.server.registerChannel('userDataSyncMachines', userDataSyncMachineChannel);
+		registerStructuredCloneService('userDataSyncMachines', accessor.get(IUserDataSyncMachinesService));
 
 		// Custom Endpoint Telemetry
 		const customEndpointTelemetryChannel = ProxyChannel.fromService(accessor.get(ICustomEndpointTelemetryService), this._store);
 		this.server.registerChannel('customEndpointTelemetry', customEndpointTelemetryChannel);
+		registerStructuredCloneService('customEndpointTelemetry', accessor.get(ICustomEndpointTelemetryService));
 
 		const userDataSyncAccountChannel = new UserDataSyncAccountServiceChannel(accessor.get(IUserDataSyncAccountService));
-		this.server.registerChannel('userDataSyncAccount', userDataSyncAccountChannel);
+		this.windowServers.registerChannel('userDataSyncAccount', userDataSyncAccountChannel);
 
 		const userDataSyncStoreManagementChannel = new UserDataSyncStoreManagementServiceChannel(accessor.get(IUserDataSyncStoreManagementService));
-		this.server.registerChannel('userDataSyncStoreManagement', userDataSyncStoreManagementChannel);
+		this.windowServers.registerChannel('userDataSyncStoreManagement', userDataSyncStoreManagementChannel);
 
 		const userDataSyncChannel = new UserDataSyncServiceChannel(accessor.get(IUserDataSyncService), accessor.get(IUserDataProfilesService), accessor.get(ILogService));
 		this.server.registerChannel('userDataSync', userDataSyncChannel);
@@ -508,10 +538,12 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 		// Tunnel
 		const sharedProcessTunnelChannel = ProxyChannel.fromService(accessor.get(ISharedProcessTunnelService), this._store);
 		this.server.registerChannel(ipcSharedProcessTunnelChannelName, sharedProcessTunnelChannel);
+		registerStructuredCloneService(ipcSharedProcessTunnelChannelName, accessor.get(ISharedProcessTunnelService));
 
 		// Remote Tunnel
 		const remoteTunnelChannel = ProxyChannel.fromService(accessor.get(IRemoteTunnelService), this._store);
 		this.server.registerChannel('remoteTunnel', remoteTunnelChannel);
+		registerStructuredCloneService('remoteTunnel', accessor.get(IRemoteTunnelService));
 
 		// Web Content Extractor
 		const webContentExtractorChannel = ProxyChannel.fromService(accessor.get(ISharedWebContentExtractorService), this._store);
@@ -525,27 +557,33 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 		// Local Git
 		const localGitChannel = ProxyChannel.fromService(accessor.get(ILocalGitService), this._store);
 		this.server.registerChannel('localGit', localGitChannel);
+		registerStructuredCloneService('localGit', accessor.get(ILocalGitService));
 
 		// SSH Remote Agent Host
 		const sshRemoteAgentHostChannel = ProxyChannel.fromService(accessor.get(ISSHRemoteAgentHostMainService), this._store);
 		this.server.registerChannel(SSH_REMOTE_AGENT_HOST_CHANNEL, sshRemoteAgentHostChannel);
+		registerStructuredCloneService(SSH_REMOTE_AGENT_HOST_CHANNEL, accessor.get(ISSHRemoteAgentHostMainService));
 
 		// Dev Container Agent Host
 		// Deliver inspection facts before a rejected connect RPC disposes its listeners.
 		const devContainerAgentHostChannel = createDevContainerAgentHostChannel(accessor.get(IDevContainerAgentHostMainService), this._store);
 		this.server.registerChannel(DEV_CONTAINER_AGENT_HOST_CHANNEL, devContainerAgentHostChannel);
+		registerStructuredCloneService(DEV_CONTAINER_AGENT_HOST_CHANNEL, accessor.get(IDevContainerAgentHostMainService), { unbufferedEvents: devContainerAgentHostUnbufferedEvents });
 
 		// Forwarding this machine's agents and Git credentials to agent hosts
 		const agentHostClientForwardingChannel = ProxyChannel.fromService(accessor.get(IAgentHostClientForwardingMainService), this._store);
 		this.server.registerChannel(AGENT_HOST_CLIENT_FORWARDING_CHANNEL, agentHostClientForwardingChannel);
+		registerStructuredCloneService(AGENT_HOST_CLIENT_FORWARDING_CHANNEL, toStructuredCloneAgentHostClientForwardingService(accessor.get(IAgentHostClientForwardingMainService)));
 
 		// WSL Remote Agent Host
 		const wslRemoteAgentHostChannel = ProxyChannel.fromService(accessor.get(IWSLRemoteAgentHostMainService), this._store);
 		this.server.registerChannel(WSL_REMOTE_AGENT_HOST_CHANNEL, wslRemoteAgentHostChannel);
+		registerStructuredCloneService(WSL_REMOTE_AGENT_HOST_CHANNEL, accessor.get(IWSLRemoteAgentHostMainService));
 
 		// Tunnel Agent Host
 		const tunnelAgentHostChannel = ProxyChannel.fromService(accessor.get(ITunnelAgentHostMainService), this._store);
 		this.server.registerChannel(TUNNEL_AGENT_HOST_CHANNEL, tunnelAgentHostChannel);
+		registerStructuredCloneService(TUNNEL_AGENT_HOST_CHANNEL, accessor.get(ITunnelAgentHostMainService));
 
 	}
 
@@ -608,17 +646,21 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 	handledClientConnection(e: MessageEvent): boolean {
 
 		// This filter on message port messages will look for
-		// attempts of a window to connect raw to the shared
-		// process to handle these connections separate from
-		// our IPC based protocol.
+		// attempts of a window to connect raw or over the
+		// structured-clone protocol to the shared process to
+		// handle these connections separate from our buffer
+		// based IPC protocol.
 
-		if (e.data !== SharedProcessRawConnection.response) {
+		const onDidConnect = e.data === SharedProcessRawConnection.response ? this.onDidWindowConnectRaw
+			: e.data === SharedProcessStructuredCloneChannelConnection.response ? this.onDidWindowConnectStructuredClone
+				: undefined;
+		if (!onDidConnect) {
 			return false;
 		}
 
 		const port = e.ports.at(0);
 		if (port) {
-			this.onDidWindowConnectRaw.fire(port);
+			onDidConnect.fire(port);
 
 			return true;
 		}

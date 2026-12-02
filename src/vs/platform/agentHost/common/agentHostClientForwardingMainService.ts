@@ -3,8 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { VSBuffer } from '../../../base/common/buffer.js';
-import type { Event } from '../../../base/common/event.js';
+import { VSBuffer } from '../../../base/common/buffer.js';
+import { Event } from '../../../base/common/event.js';
+import { ProxyChannel, toStructuredCloneBytes } from '../../../base/parts/ipc/common/ipc.js';
 import { createDecorator } from '../../instantiation/common/instantiation.js';
 import type { ClientForwardingDescription, ClientForwardingSocket, ClientGitConfig, ClientGitCredentialOperation, ClientGpgKeys } from './clientForwardingProtocol.js';
 
@@ -36,3 +37,28 @@ export interface IAgentHostClientForwardingMainService {
 }
 
 export type IClientAgents = Pick<ClientForwardingDescription, 'sshAgent' | 'gpgAgent' | 'keyboxd'>;
+
+/**
+ * Returns the service to serve on a structured-clone channel: socket data goes as
+ * exact-size `Uint8Array`s instead of `VSBuffer`s. See {@link toStructuredCloneAgentHostClientForwardingClient}.
+ */
+export function toStructuredCloneAgentHostClientForwardingService(service: IAgentHostClientForwardingMainService): IAgentHostClientForwardingMainService {
+	return ProxyChannel.withOverrides(service, {
+		onDidReceiveData: Event.map(service.onDidReceiveData, ([id, data]) => [id, toStructuredCloneBytes(data.buffer)] as const),
+		write: (id: string, data: Uint8Array) => service.write(id, VSBuffer.wrap(data)),
+	});
+}
+
+/**
+ * Window side of {@link toStructuredCloneAgentHostClientForwardingService}.
+ */
+export function toStructuredCloneAgentHostClientForwardingClient(service: IAgentHostClientForwardingMainService): IAgentHostClientForwardingMainService {
+	const write = service.write as unknown as (id: string, data: Uint8Array) => Promise<void>;
+	// Get the channel event only when someone listens, like the proxy does
+	const onDidReceiveData: Event<readonly [string, VSBuffer]> = (listener, thisArgs, disposables) =>
+		Event.map(service.onDidReceiveData as unknown as Event<readonly [string, Uint8Array]>, ([id, data]) => [id, VSBuffer.wrap(data)] as const)(listener, thisArgs, disposables);
+	return ProxyChannel.withOverrides(service, {
+		onDidReceiveData,
+		write: (id: string, data: VSBuffer) => write(id, toStructuredCloneBytes(data.buffer)),
+	});
+}

@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IChannel, ProxyChannel } from '../../../base/parts/ipc/common/ipc.js';
+import { IChannel, IServerChannel, ProxyChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { SyncDescriptor } from '../../instantiation/common/descriptors.js';
 import { registerSingleton } from '../../instantiation/common/extensions.js';
 import { createDecorator, IInstantiationService, ServiceIdentifier } from '../../instantiation/common/instantiation.js';
@@ -86,6 +86,20 @@ export interface ISharedProcessService extends IRemoteService {
 	 * listeners to enable the data flow.
 	 */
 	createRawConnection(): Promise<MessagePort>;
+
+	/**
+	 * Returns a channel of the shared process connection that structured-clones
+	 * its messages (see `IStructuredCloneMessagePassingProtocol`). Its calls,
+	 * results and events carry structured-cloneable data only: callers convert
+	 * for example a `URI` to a string or a `VSBuffer` to a `Uint8Array`, and the
+	 * receiving side converts them back.
+	 */
+	getStructuredCloneChannel(channelName: string): IChannel;
+
+	/**
+	 * Like {@link registerChannel}, but on the structured-clone connection.
+	 */
+	registerStructuredCloneChannel(channelName: string, channel: IServerChannel<string>): void;
 
 	notifyRestored(): void;
 }

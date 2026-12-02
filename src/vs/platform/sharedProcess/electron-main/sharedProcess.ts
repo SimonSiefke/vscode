@@ -18,7 +18,7 @@ import { UtilityProcess } from '../../utilityProcess/electron-main/utilityProces
 import { NullTelemetryService } from '../../telemetry/common/telemetryUtils.js';
 import { parseSharedProcessDebugPort } from '../../environment/node/environmentService.js';
 import { assertReturnsDefined } from '../../../base/common/types.js';
-import { SharedProcessChannelConnection, SharedProcessRawConnection, SharedProcessLifecycle } from '../common/sharedProcess.js';
+import { SharedProcessChannelConnection, SharedProcessRawConnection, SharedProcessLifecycle, SharedProcessStructuredCloneChannelConnection } from '../common/sharedProcess.js';
 import { Emitter } from '../../../base/common/event.js';
 
 export class SharedProcess extends Disposable {
@@ -51,6 +51,9 @@ export class SharedProcess extends Disposable {
 
 		// Shared process channel connections from workbench windows
 		validatedIpcMain.on(SharedProcessChannelConnection.request, (e, nonce: string) => this.onWindowConnection(e, nonce, SharedProcessChannelConnection.response));
+
+		// Shared process structured-clone channel connections from workbench windows
+		validatedIpcMain.on(SharedProcessStructuredCloneChannelConnection.request, (e, nonce: string) => this.onWindowConnection(e, nonce, SharedProcessStructuredCloneChannelConnection.response));
 
 		// Shared process raw connections from workbench windows
 		validatedIpcMain.on(SharedProcessRawConnection.request, (e, nonce: string) => this.onWindowConnection(e, nonce, SharedProcessRawConnection.response));

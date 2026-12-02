@@ -6,7 +6,7 @@
 import { Emitter, Event } from '../../../base/common/event.js';
 import { cloneAndChange } from '../../../base/common/objects.js';
 import { URI, UriComponents } from '../../../base/common/uri.js';
-import { DefaultURITransformer, IURITransformer, transformAndReviveIncomingURIs } from '../../../base/common/uriIpc.js';
+import { IURITransformer } from '../../../base/common/uriIpc.js';
 import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { ILogService } from '../../log/common/log.js';
 import { RemoteAgentConnectionContext } from '../../remote/common/remoteAgentEnvironment.js';
@@ -19,15 +19,21 @@ function transformIncomingURI(uri: UriComponents | undefined, transformer: IURIT
 	return uri ? URI.revive(transformer ? transformer.transformIncoming(uri) : uri) : undefined;
 }
 
+/**
+ * Revives the `URI`s of a server explicitly, so that this works for marshalled
+ * and for structured-cloned servers, without walking the server.
+ */
 function transformIncomingServer(mcpServer: ILocalMcpServer, transformer: IURITransformer | null): ILocalMcpServer {
-	transformer = transformer ? transformer : DefaultURITransformer;
-	const manifest = mcpServer.manifest;
-	const transformed = transformAndReviveIncomingURIs({ ...mcpServer, ...{ manifest: undefined } }, transformer);
-	return { ...transformed, ...{ manifest } };
+	return {
+		...mcpServer,
+		mcpResource: transformIncomingURI(mcpServer.mcpResource, transformer),
+		location: transformIncomingURI(mcpServer.location, transformer),
+		readmeUrl: transformIncomingURI(mcpServer.readmeUrl, transformer),
+	};
 }
 
 function transformIncomingOptions<O extends { mcpResource?: UriComponents }>(options: O | undefined, transformer: IURITransformer | null): O | undefined {
-	return options?.mcpResource ? transformAndReviveIncomingURIs(options, transformer ?? DefaultURITransformer) : options;
+	return options?.mcpResource ? { ...options, mcpResource: transformIncomingURI(options.mcpResource, transformer) } : options;
 }
 
 function transformOutgoingExtension(extension: ILocalMcpServer, transformer: IURITransformer | null): ILocalMcpServer {
