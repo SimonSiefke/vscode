@@ -111,6 +111,21 @@ suite('Tunnel lifecycle', () => {
 		await replacement.dispose();
 	});
 
+	test('a failed creation cannot remove a replacement opened after force-close', async () => {
+		const { service, tunnel, open } = setup();
+		const pending = new DeferredPromise<RemoteTunnel>();
+		service.next = pending.p;
+		const opening = service.openTunnel(addressProvider, '127.0.0.1', 8000);
+		const closing = service.closeTunnel('127.0.0.1', 8000);
+		service.next = Promise.resolve(tunnel);
+		const replacement = await open();
+		await pending.error(new Error('creation failed'));
+		assert.strictEqual(await opening, 'creation failed');
+		await closing;
+		assert.deepStrictEqual(await service.tunnels, [tunnel]);
+		await replacement.dispose();
+	});
+
 	test('failed and empty creations release their references and allow retry', async () => {
 		const { service, tunnel, open } = setup();
 		for (const result of [undefined, 'provider error']) {
@@ -119,7 +134,7 @@ suite('Tunnel lifecycle', () => {
 			assert.deepStrictEqual(await service.tunnels, []);
 		}
 		service.next = Promise.reject(new Error('creation failed'));
-		await assert.rejects(service.openTunnel(addressProvider, '127.0.0.1', 8000)!, /creation failed/);
+		assert.strictEqual(await service.openTunnel(addressProvider, '127.0.0.1', 8000), 'creation failed');
 		service.next = Promise.resolve(tunnel);
 		await (await open()).dispose();
 	});

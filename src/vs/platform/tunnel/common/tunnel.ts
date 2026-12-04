@@ -371,7 +371,27 @@ export abstract class AbstractTunnelService extends Disposable implements ITunne
 		}
 
 		const key = this.getTunnelFromMap(remoteHost, remotePort)?.key ?? [remoteHost, remotePort] as const;
-		const reference = this._tunnels.acquire(key, undefined, () => ({ value: this.createTunnel(addressOrTunnelProvider, remoteHost, remotePort, localHost, localPort, elevateIfNeeded, privacy, protocol) }));
+		const reference = this._tunnels.acquire(key, undefined, () => {
+			const tunnel = this.createTunnel(addressOrTunnelProvider, remoteHost, remotePort, localHost, localPort, elevateIfNeeded, privacy, protocol);
+			const entry: TunnelEntry = { value: undefined };
+			const removeFailedTunnel = () => {
+				// A force-close may have already replaced this entry.
+				if (this._tunnels.get(key) === entry) {
+					this._tunnels.delete(key);
+				}
+			};
+			entry.value = tunnel?.then(result => {
+				if (!result || typeof result === 'string') {
+					removeFailedTunnel();
+				}
+				return result;
+			}, error => {
+				this.logService.error(`ForwardedPorts: (TunnelService) Failed to create the tunnel for ${remoteHost}:${remotePort}.`, error);
+				removeFailedTunnel();
+				return error instanceof Error ? error.message : undefined;
+			});
+			return entry;
+		});
 		if (!reference.object.value) {
 			reference.dispose();
 			return undefined;
@@ -381,7 +401,7 @@ export abstract class AbstractTunnelService extends Disposable implements ITunne
 				this.logService.trace('ForwardedPorts: (TunnelService) New tunnel is undefined.');
 				return undefined;
 			} else if (typeof tunnel === 'string') {
-				this.logService.trace('ForwardedPorts: (TunnelService) The tunnel provider returned an error when creating the tunnel.');
+				this.logService.trace('ForwardedPorts: (TunnelService) There was an error when creating the tunnel.');
 				return tunnel;
 			}
 			this.logService.trace('ForwardedPorts: (TunnelService) New tunnel established.');
