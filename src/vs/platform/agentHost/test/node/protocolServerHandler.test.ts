@@ -17,10 +17,11 @@ import sinon from 'sinon';
 import { generateKeyPairSync, sign, type JsonWebKey } from 'crypto';
 import { EventEmitter } from 'events';
 import sodium from 'libsodium-wrappers';
-import { lstat, mkdir, mkdtemp, opendir, readFile, readdir, rm, symlink, writeFile } from 'fs/promises';
+import { lstat, mkdir, mkdtemp, opendir, readFile, readdir, realpath, rm, symlink, writeFile } from 'fs/promises';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { AgentHostWorktreeDiskUsageService } from '../../node/worktreeDiskUsage.js';
 import { IAgentHostDatabase } from '../../node/agentHostDatabase.js';
+import { Schemas } from '../../../../base/common/network.js';
 import { dirname, join, parse } from '../../../../base/common/path.js';
 import { NullAgentHostOTelService } from '../../common/otel/agentHostOTelService.js';
 import { supportsAgentHostTiming } from '../../common/meta/agentHostTimingMeta.js';
@@ -50,6 +51,7 @@ import { mock } from '../../../../base/test/common/mock.js';
 import { TestInstantiationService } from '../../../instantiation/test/common/instantiationServiceMock.js';
 import { NullLogService } from '../../../log/common/log.js';
 import { FileService } from '../../../files/common/fileService.js';
+import { DiskFileSystemProvider } from '../../../files/node/diskFileSystemProvider.js';
 import { createFileSystemProviderError, FileSystemProviderErrorCode, FileType, IFileService } from '../../../files/common/files.js';
 import { InMemoryFileSystemProvider } from '../../../files/common/inMemoryFilesystemProvider.js';
 import { IProductService } from '../../../product/common/productService.js';
@@ -3256,6 +3258,38 @@ suite('ProtocolServerHandler', () => {
 				});
 			});
 		}
+
+		test('reports the real path of a resource unless symlinks are not followed', async () => {
+			const root = await realpath(await mkdtemp(join(process.cwd(), '.build', 'resource-resolve-')));
+			try {
+				const target = join(root, 'target');
+				await mkdir(target);
+				const directoryLink = process.platform === 'win32' ? 'junction' : 'dir';
+				await symlink(target, join(root, 'link'), directoryLink);
+				await symlink(join(root, 'missing'), join(root, 'dangling'), directoryLink);
+				const fileService = disposables.add(new FileService(new NullLogService()));
+				disposables.add(fileService.registerProvider(Schemas.file, disposables.add(new DiskFileSystemProvider(new NullLogService()))));
+				const resources = disposables.add(new FileSystemResources(fileService));
+				const resolve = async (name: string, followSymlinks?: boolean) => {
+					const result = await resources.resolve({ channel: 'ahp-root://', uri: URI.file(join(root, name)).toString(), followSymlinks });
+					return [result.uri, result.type];
+				};
+
+				assert.deepStrictEqual({
+					target: await resolve('target'),
+					link: await resolve('link'),
+					linkNotFollowed: await resolve('link', false),
+					dangling: await resolve('dangling'),
+				}, {
+					target: [URI.file(target).toString(), ResourceType.Directory],
+					link: [URI.file(target).toString(), ResourceType.Directory],
+					linkNotFollowed: [URI.file(join(root, 'link')).toString(), ResourceType.Symlink],
+					dangling: [URI.file(join(root, 'dangling')).toString(), ResourceType.File],
+				});
+			} finally {
+				await rm(root, { recursive: true, force: true });
+			}
+		});
 	});
 
 	suite('worktree disk usage', () => {

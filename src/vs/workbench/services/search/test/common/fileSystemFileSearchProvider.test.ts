@@ -8,11 +8,11 @@ import { DeferredPromise } from '../../../../../base/common/async.js';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../../base/common/errors.js';
-import { dirname, joinPath } from '../../../../../base/common/resources.js';
+import { basename, dirname, joinPath } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { AGENT_HOST_SCHEME, fromAgentHostUri, toAgentHostUri } from '../../../../../platform/agentHost/common/agentHostUri.js';
-import { createFileSystemProviderError, FileSystemProviderErrorCode, FileType } from '../../../../../platform/files/common/files.js';
+import { createFileSystemProviderError, FileSystemProviderCapabilities, FileSystemProviderErrorCode, FileType, IFileSystemProviderWithFileRealpathCapability } from '../../../../../platform/files/common/files.js';
 import { InMemoryFileSystemProvider } from '../../../../../platform/files/common/inMemoryFilesystemProvider.js';
 import { FileService } from '../../../../../platform/files/common/fileService.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
@@ -222,5 +222,79 @@ suite('FileSystemFileSearchProvider', () => {
 		await assert.rejects(search.fileSearch(query), /Denied child/);
 
 		assert.strictEqual(completed, 19);
+	});
+
+	test('skips directory links back to a parent folder but follows other links', async () => {
+		// `src/self` and `src/again` link to the root, `docs` links to `lib`.
+		const links = new Map([['/src/self', ''], ['/src/again', ''], ['/docs', '/lib']]);
+		const realpaths: string[] = [];
+		const realpath = (path: string) => {
+			let relative = path.slice(root.path.length);
+			for (let changed = true; changed;) {
+				changed = false;
+				for (const [link, target] of links) {
+					if (relative === link || relative.startsWith(`${link}/`)) {
+						relative = target + relative.slice(link.length);
+						changed = true;
+					}
+				}
+			}
+			return root.path + relative;
+		};
+		const provider = disposables.add(new class extends InMemoryFileSystemProvider implements IFileSystemProviderWithFileRealpathCapability {
+			override get capabilities() {
+				return super.capabilities | FileSystemProviderCapabilities.FileRealpath;
+			}
+			async realpath(resource: URI): Promise<string> {
+				realpaths.push(resource.path.slice(root.path.length) || '/');
+				return realpath(resource.path);
+			}
+			override async readdir(resource: URI): Promise<[string, FileType][]> {
+				if (resource.path.split('/').length > root.path.split('/').length + 10) {
+					throw new Error(`Walked into a directory link cycle: ${resource.path}`);
+				}
+				const directory = resource.with({ path: realpath(resource.path) });
+				const entries = await super.readdir(directory);
+				for (const link of links.keys()) {
+					if (dirname(joinPath(root, link)).path === directory.path) {
+						entries.push([basename(joinPath(root, link)), FileType.Directory]);
+					}
+				}
+				return entries;
+			}
+		}());
+		const { search, query } = await setup({ '.git/HEAD': '', 'src/index.ts': '', 'lib/util.ts': '' }, provider);
+
+		const all = await search.fileSearch(query);
+		const allRealpaths = realpaths.splice(0).sort();
+		const repositories = await search.fileSearch({ ...query, includePattern: { '**/.git/HEAD': true } });
+
+		assert.deepStrictEqual({
+			all: all.results.map(match => match.resource.path.slice(root.path.length)).sort(),
+			// Only the links list the same entries as an ancestor.
+			allRealpaths,
+			repositories: repositories.results.map(match => match.resource.path.slice(root.path.length)),
+		}, {
+			all: ['/.git/HEAD', '/docs/util.ts', '/lib/util.ts', '/src/index.ts'],
+			allRealpaths: ['/', '/src/again', '/src/self'],
+			repositories: ['/.git/HEAD'],
+		});
+	});
+
+	test('does not skip a directory whose listing matches an ancestor when real paths are unavailable', async () => {
+		// `dup` and `dup/sub` list the same entries, but neither is a link.
+		const provider = disposables.add(new class extends InMemoryFileSystemProvider implements IFileSystemProviderWithFileRealpathCapability {
+			override get capabilities() {
+				return super.capabilities | FileSystemProviderCapabilities.FileRealpath;
+			}
+			async realpath(): Promise<string> {
+				throw createFileSystemProviderError('No real path', FileSystemProviderErrorCode.Unavailable);
+			}
+		}());
+		const { search, query } = await setup({ 'dup/sub/sub/deep.ts': '' }, provider);
+
+		const result = await search.fileSearch(query);
+
+		assert.deepStrictEqual(result.results.map(match => match.resource.path.slice(root.path.length)), ['/dup/sub/sub/deep.ts']);
 	});
 });
