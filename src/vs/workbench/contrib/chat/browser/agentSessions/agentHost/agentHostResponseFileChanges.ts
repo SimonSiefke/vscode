@@ -16,6 +16,7 @@ import { buildBranchChangesetUri, ChangesetKind, resolveChangesetUriTemplate, re
 import { normalizeFileEdit } from '../../../../../../platform/agentHost/common/fileEditDiff.js';
 import { AGENT_HOST_SCHEME, toAgentHostContentUri } from '../../../../../../platform/agentHost/common/agentHostUri.js';
 import { IAgentSubscription } from '../../../../../../platform/agentHost/common/state/agentSubscription.js';
+import { NotificationType } from '../../../../../../platform/agentHost/common/state/sessionActions.js';
 import {
 	ChangesetStatus,
 	FileEditKind,
@@ -189,6 +190,24 @@ export class AgentHostResponseFileChangesProvider extends Disposable implements 
 		private readonly _logService: ILogService,
 	) {
 		super();
+		this._register(this._connection.onDidNotification(notification => {
+			if (notification.type === NotificationType.SessionRemoved) {
+				this._evictSession(URI.parse(notification.session));
+			}
+		}));
+	}
+
+	private _evictSession(session: URI): void {
+		const key = session.toString();
+		const prefix = `${key}\0`;
+		this._sessionSources.delete(key);
+		for (const cache of [this._perRequest, this._perRequestFileEdits, this._chatSources]) {
+			for (const cachedKey of [...cache.keys()]) {
+				if (cachedKey.startsWith(prefix)) {
+					cache.delete(cachedKey);
+				}
+			}
+		}
 	}
 
 	getChangesForRequest(sessionResource: URI, requestId: string): IObservable<readonly IEditSessionEntryDiff[]> | undefined {
@@ -218,7 +237,7 @@ export class AgentHostResponseFileChangesProvider extends Disposable implements 
 		let obs = this._perRequestFileEdits.get(key);
 		if (!obs) {
 			const source = this._getSessionSource(backendSession);
-			const turnSource = this._createTurnSourceObservable(sessionResource, source, backendChat, requestId);
+			const turnSource = this._createTurnSourceObservable(sessionResource, backendSession, source, backendChat, requestId);
 			const turn = turnSource.map(source => source.turn);
 			const workspaceRoots = this._createWorkspaceRootsObservable(source, turnSource);
 			const fileEdits = this._createFileEditDiffsObservable(workspaceRoots, turn);
@@ -230,7 +249,7 @@ export class AgentHostResponseFileChangesProvider extends Disposable implements 
 
 	private _createDiffsObservable(sessionResource: URI, backendSession: URI, backendChat: URI | undefined, requestId: string): IObservable<readonly IEditSessionEntryDiff[]> {
 		const source = this._getSessionSource(backendSession);
-		const turnSource = this._createTurnSourceObservable(sessionResource, source, backendChat, requestId);
+		const turnSource = this._createTurnSourceObservable(sessionResource, backendSession, source, backendChat, requestId);
 		const turn = turnSource.map(source => source.turn);
 		const workspaceRoots = this._createWorkspaceRootsObservable(source, turnSource);
 		const hasChatWorkingDirectoriesObs = turnSource.map(source => source.workingDirectories !== undefined);
@@ -366,8 +385,8 @@ export class AgentHostResponseFileChangesProvider extends Disposable implements 
 		return source.observe();
 	}
 
-	private _getChatSource(chatUri: URI): IObservable<IChatTurnSource> {
-		const key = chatUri.toString();
+	private _getChatSource(backendSession: URI, chatUri: URI): IObservable<IChatTurnSource> {
+		const key = `${backendSession.toString()}\0${chatUri.toString()}`;
 		let source = this._chatSources.get(key);
 		if (!source) {
 			source = this._createSharedSource(StateComponents.Chat, chatUri, (subscription, store) => {
@@ -432,14 +451,14 @@ export class AgentHostResponseFileChangesProvider extends Disposable implements 
 		};
 	}
 
-	private _createTurnSourceObservable(sessionResource: URI, source: IObservable<ISessionFileChangesSource>, backendChat: URI | undefined, requestId: string): IObservable<IResolvedTurnSource> {
+	private _createTurnSourceObservable(sessionResource: URI, backendSession: URI, source: IObservable<ISessionFileChangesSource>, backendChat: URI | undefined, requestId: string): IObservable<IResolvedTurnSource> {
 		const resolveBackendChat = this._resolveBackendChat;
 		// A chat resource whose chat can't be resolved yet (e.g. its session state isn't loaded) resolves it from this
 		// provider's session state rather than looking the request up in every chat of the session, which would
 		// subscribe every chat in the catalog, archived ones included.
 		const exactChat = !!backendChat || !!resolveBackendChat;
 		const chats = backendChat
-			? constObservable([{ uri: backendChat, source: this._getChatSource(backendChat) }])
+			? constObservable([{ uri: backendChat, source: this._getChatSource(backendSession, backendChat) }])
 			: mapObservableArrayCached(this, derivedOpts<readonly string[]>({ equalsFn: arrayEquals }, reader => {
 				if (!resolveBackendChat) {
 					return source.read(reader).chatUris.read(reader);
@@ -449,7 +468,7 @@ export class AgentHostResponseFileChangesProvider extends Disposable implements 
 				return chat ? [chat.toString()] : [];
 			}), uri => {
 				const chatUri = URI.parse(uri);
-				return { uri: chatUri, source: this._getChatSource(chatUri) };
+				return { uri: chatUri, source: this._getChatSource(backendSession, chatUri) };
 			});
 		return derived(reader => {
 			let fallback: IResolvedTurnSource | undefined;
