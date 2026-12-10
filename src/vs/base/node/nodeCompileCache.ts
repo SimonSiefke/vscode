@@ -83,7 +83,9 @@ export function enableNodeCompileCache(kind: NodeCompileCacheKind): boolean {
 		readOnly: !isGeneratingCache,
 		...isGeneratingCache && {
 			// Include inner functions so code invoked after startup also benefits.
-			eager: true
+			// Not on Linux: there, the eagerly compiled code costs about 45 MB of
+			// memory across the Node.js processes.
+			eager: process.platform !== 'linux'
 		}
 	});
 
