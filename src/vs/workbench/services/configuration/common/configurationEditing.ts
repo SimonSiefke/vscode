@@ -22,6 +22,9 @@ import { INotificationService, Severity } from '../../../../platform/notificatio
 import { IOpenSettingsOptions, IPreferencesService } from '../../preferences/common/preferences.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
 import { ITextModel } from '../../../../editor/common/model.js';
+import { createTextBuffer, TextModel } from '../../../../editor/common/model/textModel.js';
+import { IModelService } from '../../../../editor/common/services/model.js';
+import { ILanguageService } from '../../../../editor/common/languages/language.js';
 import { IDisposable, IReference } from '../../../../base/common/lifecycle.js';
 import { Range } from '../../../../editor/common/core/range.js';
 import { EditOperation } from '../../../../editor/common/core/editOperation.js';
@@ -155,7 +158,9 @@ export class ConfigurationEditing {
 		@IPreferencesService private readonly preferencesService: IPreferencesService,
 		@IEditorService private readonly editorService: IEditorService,
 		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
-		@IFilesConfigurationService private readonly filesConfigurationService: IFilesConfigurationService
+		@IFilesConfigurationService private readonly filesConfigurationService: IFilesConfigurationService,
+		@IModelService private readonly modelService: IModelService,
+		@ILanguageService private readonly languageService: ILanguageService,
 	) {
 		this.queue = new Queue<void>();
 	}
@@ -182,6 +187,11 @@ export class ConfigurationEditing {
 	private async doWriteConfiguration(operation: IConfigurationEditOperation, options: IConfigurationEditingOptions): Promise<void> {
 		await this.validate(operation.target, operation, !options.handleDirtyFile, options.scopes || {});
 		const resource: URI = operation.resource!;
+		if (!this.textFileService.files.get(resource)) {
+			// Creating a text model for the file would activate the extensions of its
+			// language (for example the JSON language server), so edit the file directly.
+			return this.updateConfigurationFile(operation, resource);
+		}
 		const reference = await this.resolveModelReference(resource);
 		try {
 			const formattingOptions = this.getFormattingOptions(reference.object.textEditorModel);
@@ -218,6 +228,42 @@ export class ConfigurationEditing {
 			} finally {
 				disposable?.dispose();
 			}
+		}
+	}
+
+	private async updateConfigurationFile(operation: IConfigurationEditOperation, resource: URI): Promise<void> {
+		if (!await this.fileService.exists(resource)) {
+			await this.textFileService.write(resource, this.defaultResourceValue(resource), { encoding: 'utf8' });
+		}
+		const content = await this.textFileService.read(resource);
+		if (this.hasParseErrors(content.value, operation)) {
+			throw this.toConfigurationEditingError(ConfigurationEditingErrorCode.ERROR_INVALID_CONFIGURATION, operation.target, operation);
+		}
+		const edit = this.getEdits(operation, content.value, this.getFileFormattingOptions(resource, content.value))[0];
+		if (!edit || content.value.substring(edit.offset, edit.offset + edit.length) === edit.content) {
+			return;
+		}
+		const value = content.value.substring(0, edit.offset) + edit.content + content.value.substring(edit.offset + edit.length);
+		try {
+			await this.textFileService.write(resource, value, { encoding: content.encoding, etag: content.etag, mtime: content.mtime });
+		} catch (error) {
+			if ((<FileOperationError>error).fileOperationResult === FileOperationResult.FILE_MODIFIED_SINCE) {
+				throw this.toConfigurationEditingError(ConfigurationEditingErrorCode.ERROR_CONFIGURATION_FILE_MODIFIED_SINCE, operation.target, operation);
+			}
+			throw new ConfigurationEditingError(nls.localize('fsError', "Error while writing to {0}. {1}", this.stringifyTarget(operation.target), error.message), ConfigurationEditingErrorCode.ERROR_INTERNAL);
+		}
+	}
+
+	private getFileFormattingOptions(resource: URI, content: string): FormattingOptions {
+		// Use the same options as a text model created for this file would use.
+		const languageId = this.languageService.guessLanguageIdByFilepathOrFirstLine(resource) ?? 'jsonc';
+		const creationOptions = this.modelService.getCreationOptions(languageId, resource, false);
+		const { textBuffer, disposable } = createTextBuffer(content, creationOptions.defaultEOL);
+		try {
+			const { insertSpaces, tabSize } = TextModel.resolveOptions(textBuffer, creationOptions);
+			return { insertSpaces, tabSize, eol: textBuffer.getEOL() };
+		} finally {
+			disposable.dispose();
 		}
 	}
 
