@@ -9,7 +9,7 @@ import { DeferredPromise, timeout } from '../../../../../../base/common/async.js
 import { VSBuffer } from '../../../../../../base/common/buffer.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Schemas } from '../../../../../../base/common/network.js';
-import { autorun, derived, observableValue, waitForState } from '../../../../../../base/common/observable.js';
+import { autorun, derived, ISettableObservable, observableValue, waitForState } from '../../../../../../base/common/observable.js';
 import { joinPath } from '../../../../../../base/common/resources.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
@@ -21,6 +21,7 @@ import { TestConfigurationService } from '../../../../../../platform/configurati
 import { SyncDescriptor } from '../../../../../../platform/instantiation/common/descriptors.js';
 import { TestInstantiationService } from '../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { NullLogService } from '../../../../../../platform/log/common/log.js';
+import { IAgentHostEnablementService } from '../../../../../../platform/agentHost/common/agentHostEnablementService.js';
 import { IAgentHostService, type IAgentPluginUninstallRequest } from '../../../../../../platform/agentHost/common/agentService.js';
 import { type IAgentPluginInstallation } from '../../../../../../platform/agentHost/common/agent.js';
 import { withRuntimePluginEnablement } from '../../../../../../platform/agentHost/common/meta/pluginEnablementMeta.js';
@@ -95,6 +96,8 @@ suite('CopilotCliAgentPluginDiscovery', () => {
 	let fileService: FileService;
 	let runtimePlugins: IAgentPluginInstallation[];
 	let customizationChanges: Emitter<ActionEnvelope>;
+	let agentHostEnabled: ISettableObservable<boolean>;
+	let inventoryReads: number;
 
 	setup(() => {
 		removedEnablement.length = 0;
@@ -103,6 +106,8 @@ suite('CopilotCliAgentPluginDiscovery', () => {
 		uninstallCalls.length = 0;
 		enablementCalls.length = 0;
 		runtimePlugins = [];
+		agentHostEnabled = observableValue('agentHostEnabled', true);
+		inventoryReads = 0;
 		customizationChanges = store.add(new Emitter<ActionEnvelope>());
 		fileService = store.add(new FileService(logService));
 		store.add(fileService.registerProvider(Schemas.inMemory, store.add(new InMemoryFileSystemProvider())));
@@ -139,6 +144,7 @@ suite('CopilotCliAgentPluginDiscovery', () => {
 					uninstallCalls.push({ provider, request });
 				} : undefined;
 				override async listPluginInstallations(): Promise<readonly IAgentPluginInstallation[]> {
+					inventoryReads++;
 					return readInventory();
 				}
 				override async setPluginEnabled(provider: string, plugin: string, enabled: boolean): Promise<void> {
@@ -146,6 +152,9 @@ suite('CopilotCliAgentPluginDiscovery', () => {
 					runtimePlugins = runtimePlugins.map(installation => installation.directSourceId === plugin || `${installation.name}@${installation.marketplace}` === plugin ? { ...installation, enabled } : installation);
 					publishCustomizations();
 				}
+			}(),
+			new class extends mock<IAgentHostEnablementService>() {
+				override readonly enabled = agentHostEnabled;
 			}(),
 		));
 		discovery.setEnablementModel(enablementModel);
@@ -226,6 +235,43 @@ suite('CopilotCliAgentPluginDiscovery', () => {
 			removedEnablement: [committedPlugin.toString()],
 		});
 	});
+
+	test('does not read the runtime inventory while the Agent Host is disabled', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const uri = joinPath(marketplaceRoot, 'spark');
+		await writePlugin(uri, 'spark');
+		await writeInstalledPlugins([{ name: 'spark', marketplace: 'copilot-plugins', uri }]);
+		agentHostEnabled.set(false, undefined);
+		const discovery = createDiscovery();
+		discovery.start(enablementModel);
+		await waitForState(discovery.plugins, plugins => plugins?.length === 0);
+		customizationChanges.fire({ channel: 'other-agent:/opaque-session', serverSeq: 1, origin: undefined, action: { type: ActionType.SessionCustomizationsChanged, customizations: [] } });
+		await timeout(1000);
+		const readsWhileDisabled = inventoryReads;
+		agentHostEnabled.set(true, undefined);
+		await waitForState(discovery.plugins, plugins => plugins?.length === 1);
+		const readsAfterEnabling = inventoryReads;
+		agentHostEnabled.set(false, undefined);
+		await waitForState(discovery.plugins, plugins => plugins?.length === 0);
+		assert.deepStrictEqual({ readsWhileDisabled, readsAfterEnabling, readsAfterDisabling: inventoryReads }, { readsWhileDisabled: 0, readsAfterEnabling: 1, readsAfterDisabling: 1 });
+	}));
+
+	test('keeps the latest runtime enablement while unpublishing plugins for a disabled Agent Host', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const uri = joinPath(marketplaceRoot, 'spark');
+		await writePlugin(uri, 'spark');
+		await writeInstalledPlugins([{ name: 'spark', marketplace: 'copilot-plugins', uri }]);
+		const discovery = createDiscovery();
+		discovery.start(enablementModel);
+		const plugin = (await waitForState(discovery.plugins, plugins => plugins?.length === 1))![0];
+		await plugin.setEnabled!(false);
+		await waitForState(plugin.enablement, state => state === ContributionEnablementState.DisabledProfile);
+		const observed: ContributionEnablementState[] = [];
+		store.add(autorun(reader => {
+			observed.push(plugin.enablement.read(reader));
+		}));
+		agentHostEnabled.set(false, undefined);
+		await waitForState(discovery.plugins, plugins => plugins?.length === 0);
+		assert.deepStrictEqual(observed, [ContributionEnablementState.DisabledProfile]);
+	}));
 
 	test('automatically retries failed first inventory without an installation change', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 		const uri = joinPath(marketplaceRoot, 'spark');
