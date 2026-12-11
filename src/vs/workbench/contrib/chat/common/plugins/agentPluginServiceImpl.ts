@@ -967,7 +967,6 @@ export class CopilotCliAgentPluginDiscovery extends AbstractAgentPluginDiscovery
 		if (!this._agentHostEnablementService.enabled.get()) {
 			this._runtimeInventoryRetryScheduler.cancel();
 			this._runtimeInventoryRetryCount = 0;
-			this._runtimePlugins.set([], undefined);
 			return sources;
 		}
 		let inventory: readonly IAgentPluginInstallation[];

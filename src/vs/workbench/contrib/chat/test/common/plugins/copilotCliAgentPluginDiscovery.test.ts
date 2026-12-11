@@ -255,6 +255,24 @@ suite('CopilotCliAgentPluginDiscovery', () => {
 		assert.deepStrictEqual({ readsWhileDisabled, readsAfterEnabling, readsAfterDisabling: inventoryReads }, { readsWhileDisabled: 0, readsAfterEnabling: 1, readsAfterDisabling: 1 });
 	}));
 
+	test('keeps the latest runtime enablement while unpublishing plugins for a disabled Agent Host', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const uri = joinPath(marketplaceRoot, 'spark');
+		await writePlugin(uri, 'spark');
+		await writeInstalledPlugins([{ name: 'spark', marketplace: 'copilot-plugins', uri }]);
+		const discovery = createDiscovery();
+		discovery.start(enablementModel);
+		const plugin = (await waitForState(discovery.plugins, plugins => plugins?.length === 1))![0];
+		await plugin.setEnabled!(false);
+		await waitForState(plugin.enablement, state => state === ContributionEnablementState.DisabledProfile);
+		const observed: ContributionEnablementState[] = [];
+		store.add(autorun(reader => {
+			observed.push(plugin.enablement.read(reader));
+		}));
+		agentHostEnabled.set(false, undefined);
+		await waitForState(discovery.plugins, plugins => plugins?.length === 0);
+		assert.deepStrictEqual(observed, [ContributionEnablementState.DisabledProfile]);
+	}));
+
 	test('automatically retries failed first inventory without an installation change', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 		const uri = joinPath(marketplaceRoot, 'spark');
 		await writePlugin(uri, 'spark');
