@@ -23,12 +23,13 @@ import { CancellationError, getErrorMessage, isCancellationError } from '../../.
 import { escapeMarkdownSyntaxTokens } from '../../../../base/common/htmlContent.js';
 import { Disposable, DisposableMap, DisposableStore, dispose, type IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { LRUCache } from '../../../../base/common/map.js';
+import { getMediaMime } from '../../../../base/common/mime.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { isAuthorizationProtectedResourceMetadata } from '../../../../base/common/oauth.js';
 import { equals, safeStringify } from '../../../../base/common/objects.js';
 import { waitForState } from '../../../../base/common/observable.js';
 import { isAbsolute } from '../../../../base/common/path.js';
-import { basename, extUriBiasedIgnorePathCase, isEqual, normalizePath } from '../../../../base/common/resources.js';
+import { basename, extname, extUriBiasedIgnorePathCase, isEqual, normalizePath } from '../../../../base/common/resources.js';
 import { StopWatch } from '../../../../base/common/stopwatch.js';
 import { splitLinesIncludeSeparators } from '../../../../base/common/strings.js';
 import { hasKey, isDefined, isObject, isString, type Mutable } from '../../../../base/common/types.js';
@@ -63,7 +64,7 @@ import { copilotConnectorsScope } from '../../../github/common/connectors/connec
 import { createUnknownAgentHostClientTelemetryContext, type IAgentHostClientTelemetryContext, type IAgentProviderSendStageRecorder } from '../../common/agentHostTelemetry.js';
 import { measureAgentProviderOperation } from '../../common/agentHostProviderTiming.js';
 import type { AgentMessageProvenance } from '../../common/agentMessageProvenance.js';
-import { type AgentCanvasDefinitionSnapshot, isUserPermissionDecision, AgentModelSourceUnavailableError, AgentSession, type IAgentChatOwnerRef, type IAgentExtensionInfo, type IAgentManagedPluginRetryEntry, COPILOT_CLI_AGENT_PROVIDER_ID, AgentSignal, AgentWorkingDirectoryChangedError, AuthenticateParams, IMcpNotification, subagentChatTitle, type AgentCanvasExtensionSource, type AgentCanvasOpenFailure, type AgentExtensionStatus, type AgentSubagentTaskModelSource, type AgentTurnProviderCallState, type IAgentCanvasCloseRequest, type IAgentCanvasOpenRequest, type AgentCanvasOpenAnswer, type AgentCanvasOpenResult, AgentExtensionConsentOption, type IAgentExtensionConsentRequest, type IAgentPendingMessageSender, type IAgentPermissionResponseContext, type IAgentTelemetryContext, type IAgentToolPendingConfirmationSignal, type IAgentTurnDiagnosticSnapshot, type IAgentTurnTokenUsage } from '../../common/agent.js';
+import { AgentApprovalRequirement, type AgentCanvasDefinitionSnapshot, isUserPermissionDecision, AgentModelSourceUnavailableError, AgentSession, type IAgentChatOwnerRef, type IAgentExtensionInfo, type IAgentManagedPluginRetryEntry, COPILOT_CLI_AGENT_PROVIDER_ID, AgentSignal, AgentWorkingDirectoryChangedError, AuthenticateParams, IMcpNotification, subagentChatTitle, type AgentCanvasExtensionSource, type AgentCanvasOpenFailure, type AgentExtensionStatus, type AgentSubagentTaskModelSource, type AgentTurnProviderCallState, type IAgentCanvasCloseRequest, type IAgentCanvasOpenRequest, type AgentCanvasOpenAnswer, type AgentCanvasOpenResult, AgentExtensionConsentOption, type IAgentExtensionConsentRequest, type IAgentPendingMessageSender, type IAgentPermissionResponseContext, type IAgentTelemetryContext, type IAgentToolPendingConfirmationSignal, type IAgentTurnDiagnosticSnapshot, type IAgentTurnTokenUsage } from '../../common/agent.js';
 import { isReasoningEffortLevel } from '../../common/reasoningEffort.js';
 import { CopilotReasoningTiming } from './copilotReasoningTiming.js';
 import { agentModelConfigurationMetaKey, IAgentRuntimeModelConfiguration, readAgentRuntimeModelConfiguration } from '../../common/meta/agentModelConfigurationMeta.js';
@@ -83,10 +84,10 @@ import { CopilotConnectorToolName } from '../../common/copilotConnectorToolNames
 import { resolveCopilotConfigSlashCommandOnSend } from '../../common/copilotConfigSlashCommands.js';
 import { STREAMING_TOOL_DISPLAY_INTERVAL_MS, streamingToolDisplayText } from '../../common/streamingToolCallDisplay.js';
 import { isAgentFeedbackAnnotationsAttachment, renderAgentFeedbackAnnotationsAttachment } from '../../common/meta/agentFeedbackAttachments.js';
-import { isHostSnapshotAttachment } from '../../common/meta/agentSnapshotAttachmentMeta.js';
+import { isHostSnapshotAttachment, readHostSnapshotAttachmentMeta } from '../../common/meta/agentSnapshotAttachmentMeta.js';
 import { ISessionDatabase, ISessionDataService, MAX_TERMINAL_OUTPUT_BYTES } from '../../common/sessionDataService.js';
 import { IAgentHostOTelService } from '../../common/otel/agentHostOTelService.js';
-import { BackgroundWorkKind, ConfirmationOptionKind, MessageAttachmentKind, ToolCallContributorKind, type BackgroundWork, type FileEdit, type MessageAttachment, type ModelSelection, type SystemNotificationResponsePart, type ToolCallContributor, type ToolDefinition } from '../../common/state/protocol/state.js';
+import { BackgroundWorkKind, ConfirmationOptionKind, MessageAttachmentKind, ToolCallContributorKind, type BackgroundWork, type FileEdit, type MessageAttachment, type MessageResourceAttachment, type ModelSelection, type SystemNotificationResponsePart, type ToolCallContributor, type ToolDefinition } from '../../common/state/protocol/state.js';
 import { ActionType, isChatAction, type ChatAction, type ChatToolCallReadyAction, type SessionAction } from '../../common/state/sessionActions.js';
 import { subagentChatUri } from '../../common/agentHostChatMinting.js';
 import { MessageKind, ResponsePartKind, ChatInputAnswerState, ChatInputAnswerValueKind, ChatInputQuestionKind, ChatInputResponseKind, ToolCallCancellationReason, ToolCallConfirmationReason, ToolCallRiskAssessmentKind, ToolCallRiskAssessmentStatus, ToolCallStatus, ToolResultContentType, TurnState, buildSubagentSessionUri, createErrorResponsePart, isHostNoticeTurn, isSubagentSession, lastAttributableTurnId, type CanvasState, type Customization, type Message, type PendingMessage, type ChatInputAnswer, type ChatInputOption, type ChatInputQuestion, type ChatInputRequest, type ToolCallResult, type ToolResultContent, type ToolResultTerminalContent, type Turn, type ITurnTokenTotal, type UsageInfo, type IContextAttributionData, type ISessionPromptCacheState } from '../../common/state/sessionState.js';
@@ -137,11 +138,11 @@ import { toAgentClientUri } from '../../common/agentClientUri.js';
 import { FileEditTracker } from '../shared/fileEditTracker.js';
 import { ICopilotApiService, resolveCopilotChatTelemetryContext, type IRestrictedTelemetryContext } from '../shared/copilotApiService.js';
 import type { IAgentHostRestrictedTelemetryContext } from '../agentHostRestrictedTelemetry.js';
-import { buildChatErrorInfoFromCopilotSdkFields, isCopilotSdkHookError } from './copilotSdkChatError.js';
+import { buildChatErrorInfoFromCopilotSdkFields, createStaticContextBlockedError, isCopilotSdkHookError, STATIC_CONTEXT_BLOCKED_WARNING_TYPE } from './copilotSdkChatError.js';
 import { getMcpSkillCustomizationUri, getMcpSkillName } from '../../common/agentHostCustomizationUri.js';
 import { CopilotMcpServerLogs } from './copilotMcpServerLogs.js';
 import { applyMcpServerRuntimeStates, buildMcpChannel, buildMcpTopLevelCustomizationId, getMcpServerCustomizations, McpCustomizationController, mcpSkillDisplayName, type IMcpServerProvenance, type IMcpSkill, type ISdkMcpServer } from '../shared/mcpCustomizationController.js';
-import { getSdkMcpServerEnablement, resolveCustomizationEnablement, targetForMcpServer, targetForMcpSkill } from '../shared/customizationEnablementGate.js';
+import { getSdkMcpServerEnablement, publishedCustomizationEnablement, resolveCustomizationEnablement, targetForMcpServer, targetForMcpSkill } from '../shared/customizationEnablementGate.js';
 import { readCustomizationDiscoveryMeta } from '../../common/meta/customizationDiscoveryMeta.js';
 import { appendSdkToolResultContent, getSdkMcpResultMeta, getSdkToolResultContent, getSdkToolResultText, mapSessionEvents, persistSdkToolResultResources } from './mapSessionEvents.js';
 import { getCopilotCompletionReferences, storeCopilotCompletionReferences, type ICopilotCompletionReference } from './copilotCompletionReferenceHistory.js';
@@ -189,6 +190,70 @@ import { getCopilotSkillTelemetry } from './copilotSkillTelemetry.js';
 import { agentModelCallMetaKey, readAgentModelCallDiagnostics } from '../../common/meta/agentModelCallMeta.js';
 
 type CopilotSdkAttachment = Required<MessageOptions>['attachments'][number];
+
+/** Raster image MIME types that the Copilot runtime materializes natively from `type: 'blob'`. */
+const COPILOT_SDK_BINARY_IMAGE_MIME_TYPES = new Set([
+	'image/png',
+	'image/jpeg',
+	'image/jpg',
+	'image/gif',
+	'image/webp',
+	'image/bmp',
+	'image/tiff',
+	'image/x-icon',
+	'image/heic',
+	'image/heic-sequence',
+	'image/heif',
+	'image/heif-sequence',
+	'image/avif',
+]);
+
+/** Native document MIME types accepted by the Copilot runtime's `type: 'blob'` transport, by extension. */
+const COPILOT_SDK_NATIVE_DOCUMENT_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
+	'.doc': 'application/msword',
+	'.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	'.odt': 'application/vnd.oasis.opendocument.text',
+	'.pdf': 'application/pdf',
+	'.ppt': 'application/vnd.ms-powerpoint',
+	'.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+	'.rtf': 'application/rtf',
+	'.xls': 'application/vnd.ms-excel',
+	'.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+
+const COPILOT_SDK_NATIVE_DOCUMENT_MIME_TYPES = new Set(Object.values(COPILOT_SDK_NATIVE_DOCUMENT_MIME_BY_EXTENSION));
+const COPILOT_SDK_INLINE_TEXT_BLOB_MIME_TYPES = new Set([
+	'application/json',
+	'application/xml',
+	'application/x-yaml',
+	'application/javascript',
+	'message/rfc822',
+]);
+const COPILOT_SDK_INLINE_TEXT_BLOB_MAX_BYTES = 4 * 1024 * 1024;
+const COPILOT_SDK_NATIVE_DOCUMENT_BLOB_MAX_BYTES = 32 * 1024 * 1024;
+
+function normalizeAttachmentMimeType(mimeType: string | undefined): string | undefined {
+	const base = mimeType?.split(';', 1)[0].trim().toLowerCase();
+	return base || undefined;
+}
+
+function isCopilotInlineTextBlobMimeType(mimeType: string): boolean {
+	return mimeType.startsWith('text/') || COPILOT_SDK_INLINE_TEXT_BLOB_MIME_TYPES.has(mimeType);
+}
+
+function isUtf8TextBytes(bytes: Uint8Array): boolean {
+	for (let i = 0; i < bytes.byteLength; i++) {
+		if (bytes[i] === 0) {
+			return false;
+		}
+	}
+	try {
+		new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
 type GitHubCredentialsUpdateResult = Awaited<ReturnType<CopilotSession['rpc']['gitHubAuth']['setCredentials']>>;
 type McpAuthHandler = NonNullable<NonNullable<CreateSessionOptions['mcp']>['onAuthRequest']>;
 type McpAuthRequest = Parameters<McpAuthHandler>[0];
@@ -1247,6 +1312,8 @@ class CopilotTurn extends Disposable {
 	readonly sendReturned = new DeferredPromise<void>();
 	activeSdkTurnId: string | undefined;
 	imageGenerationSdkTurnId: string | undefined;
+	/** Whether a root model call was blocked on its static context since this turn's last root answer text. */
+	staticContextBlocked = false;
 	toolCallRounds = 0;
 	totalToolCalls = 0;
 	parallelToolCallRounds = 0;
@@ -2771,7 +2838,9 @@ export class CopilotAgentSession extends Disposable {
 			getShellInitDirectory: () => this._shellInitScriptMaterialized ? this._shellInitScriptDirectory() : undefined,
 			getAppliedPluginDirectories: () => this._appliedPluginDirectories,
 			getWorkingDirectory: () => this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory : undefined,
-			getAdditionalWorkingDirectories: () => this._appliedAdditionalDirectories,
+			getAdditionalWorkingDirectories: () => this.workspaceless || this._launchPlan.workspace?.kind === 'virtual'
+				? []
+				: this._appliedAdditionalDirectories.filter(directory => directory.scheme === Schemas.file),
 			getWorkspaceWorkingDirectories: () => {
 				if (this.workspaceless || this._launchPlan.workspace?.kind === 'virtual' || this._workingDirectory?.scheme !== Schemas.file) {
 					return undefined;
@@ -2906,7 +2975,7 @@ export class CopilotAgentSession extends Disposable {
 			},
 			resolveEnablement: (server, owningPluginUri) => {
 				const resolution = this._customizationEnablementService.resolve(this.launchOwner.toString(), targetForMcpServer(server, owningPluginUri, false));
-				return resolution.kind === 'resolved' ? resolution.enablement : undefined;
+				return publishedCustomizationEnablement(resolution, undefined);
 			},
 			// The runtime adds its own GitHub server only while the setting is on; a server merely named the same
 			// (user, workspace or plugin configured) is not the runtime's, and the setting cannot control it.
@@ -4059,6 +4128,14 @@ export class CopilotAgentSession extends Disposable {
 		this._reasoningTiming.finish(parentToolCallId);
 		this._reasoningTiming.clear(parentToolCallId);
 		this._subagentResponsePartState.markdownPartIds.delete(parentToolCallId);
+	}
+
+	/** Root answer text after a static-context block means the runtime recovered, for example on another model. */
+	private _markRootAnswer(): void {
+		const turn = this._currentTurn.value;
+		if (turn) {
+			turn.staticContextBlocked = false;
+		}
 	}
 
 	private _beginToolCallRound(parentToolCallId: string | undefined): void {
@@ -8009,8 +8086,8 @@ export class CopilotAgentSession extends Disposable {
 	 * on steering) rather than the attachment, because the runtime drops a file
 	 * attachment's `displayName` for text snapshots.
 	 */
-	private _attachmentReminder(attachments: readonly MessageAttachment[] | undefined): string | undefined {
-		const parts = [this._snapshotReadonlyReminder(attachments), this._sandboxBlockedAttachmentReminder(attachments)].filter(isDefined);
+	private _attachmentReminder(attachments: readonly MessageAttachment[] | undefined, readonlySnapshotPaths?: readonly string[]): string | undefined {
+		const parts = [this._snapshotReadonlyReminder(attachments, readonlySnapshotPaths), this._sandboxBlockedAttachmentReminder(attachments)].filter(isDefined);
 		return parts.length ? parts.join('\n\n') : undefined;
 	}
 
@@ -8043,17 +8120,23 @@ export class CopilotAgentSession extends Disposable {
 		return parts.join('\n\n');
 	}
 
-	private _snapshotReadonlyReminder(attachments: readonly MessageAttachment[] | undefined): string | undefined {
-		if (!attachments?.length) {
-			return undefined;
-		}
-		const paths: string[] = [];
-		for (const attachment of attachments) {
-			if (attachment.type !== MessageAttachmentKind.Resource || !isHostSnapshotAttachment(attachment)) {
-				continue;
+	private _snapshotReadonlyReminder(attachments: readonly MessageAttachment[] | undefined, resolvedPaths?: readonly string[]): string | undefined {
+		let paths: readonly string[];
+		if (resolvedPaths !== undefined) {
+			paths = resolvedPaths;
+		} else {
+			if (!attachments?.length) {
+				return undefined;
 			}
-			const uri = URI.parse(attachment.uri);
-			paths.push(this._sdkAttachmentPath(uri));
+			const collected: string[] = [];
+			for (const attachment of attachments) {
+				if (attachment.type !== MessageAttachmentKind.Resource || !isHostSnapshotAttachment(attachment)) {
+					continue;
+				}
+				const uri = URI.parse(attachment.uri);
+				collected.push(this._sdkAttachmentPath(uri));
+			}
+			paths = collected;
 		}
 		if (paths.length === 0) {
 			return undefined;
@@ -8328,13 +8411,14 @@ export class CopilotAgentSession extends Disposable {
 			}
 		}
 
-		const { attachments: sdkAttachments, completionReferences } = await measureAgentProviderOperation(stageRecorder, 'attachments', () => this._toSdkAttachments(attachments));
+		const { attachments: sdkAttachments, completionReferences, readonlySnapshotPaths } = await measureAgentProviderOperation(stageRecorder, 'attachments', () => this._toSdkAttachments(attachments));
 		if (sendingTurn?.completionReferences.length) {
 			sendingTurn.completionReferences = completionReferences;
 		}
 		if (!this._canSendTurn(sendingTurn, abortToken)) {
 			return;
 		}
+		this._pendingSnapshotReminder = this._attachmentReminder(attachments, readonlySnapshotPaths);
 
 		await this._prepareSdkTurn(mode, stageRecorder);
 		if (!this._canSendTurn(sendingTurn, abortToken)) {
@@ -8710,23 +8794,28 @@ export class CopilotAgentSession extends Disposable {
 
 	}
 
-	private async _toSdkAttachments(attachments: readonly MessageAttachment[] | undefined): Promise<{ attachments: CopilotSdkAttachment[] | undefined; completionReferences: readonly ICopilotCompletionReference[] }> {
+	private async _toSdkAttachments(attachments: readonly MessageAttachment[] | undefined): Promise<{ attachments: CopilotSdkAttachment[] | undefined; completionReferences: readonly ICopilotCompletionReference[]; readonlySnapshotPaths: readonly string[] }> {
 		const converted = await Promise.all(attachments?.map(attachment => this._toSdkAttachment(attachment)) ?? []);
 		const sdkAttachments: CopilotSdkAttachment[] = [];
 		const completionReferences: ICopilotCompletionReference[] = [];
+		const readonlySnapshotPaths: string[] = [];
 		for (const [index, attachment] of (attachments ?? []).entries()) {
-			const sdkAttachment = converted[index];
+			const entry = converted[index];
+			const sdkAttachment = entry?.sdkAttachment;
 			for (const reference of getCopilotCompletionReferences([attachment])) {
 				completionReferences.push({ ...reference, ...(sdkAttachment ? { sdkAttachmentIndex: sdkAttachments.length } : {}) });
 			}
 			if (sdkAttachment) {
 				sdkAttachments.push(sdkAttachment);
 			}
+			if (entry?.readonlySnapshotPath) {
+				readonlySnapshotPaths.push(entry.readonlySnapshotPath);
+			}
 		}
 		if (sdkAttachments?.length) {
 			this._logService.trace(`[Copilot:${this.sessionId}] Attachments: ${JSON.stringify(sdkAttachments.map(attachment => ({ type: attachment.type })))}`);
 		}
-		return { attachments: sdkAttachments.length ? sdkAttachments : undefined, completionReferences };
+		return { attachments: sdkAttachments.length ? sdkAttachments : undefined, completionReferences, readonlySnapshotPaths };
 	}
 
 	getMcpSkillCommandNames(): ReadonlySet<string> {
@@ -8767,38 +8856,56 @@ export class CopilotAgentSession extends Disposable {
 	 * A textual embedded resource already carries the exact inline text to send (the whole live buffer for a document,
 	 * or just the selected text for a selection), so it is forwarded as-is without further slicing.
 	 */
-	private async _toSdkAttachment(attachment: MessageAttachment): Promise<CopilotSdkAttachment | undefined> {
+	private async _toSdkAttachment(attachment: MessageAttachment): Promise<{ readonly sdkAttachment: CopilotSdkAttachment; readonly readonlySnapshotPath?: string } | undefined> {
 		if (isAgentFeedbackAnnotationsAttachment(attachment)) {
 			const rendered = renderAgentFeedbackAnnotationsAttachment(attachment);
 			if (!rendered) {
 				return undefined;
 			}
 			return {
-				type: 'blob' as const,
-				data: encodeBase64(VSBuffer.fromString(rendered)),
-				mimeType: addAttachmentDisplayKindToMimeType(attachment.displayKind),
-				displayName: attachment.label,
+				sdkAttachment: {
+					type: 'blob' as const,
+					data: encodeBase64(VSBuffer.fromString(rendered)),
+					mimeType: addAttachmentDisplayKindToMimeType(attachment.displayKind),
+					displayName: attachment.label,
+				},
 			};
 		}
 		if (attachment.type === MessageAttachmentKind.Simple) {
 			if (attachment.modelRepresentation) {
 				return {
-					type: 'blob' as const,
-					data: encodeBase64(VSBuffer.fromString(attachment.modelRepresentation)),
-					mimeType: addSimpleAttachmentDisplayKindToMimeType(attachment),
-					displayName: attachment.label,
+					sdkAttachment: {
+						type: 'blob' as const,
+						data: encodeBase64(VSBuffer.fromString(attachment.modelRepresentation)),
+						mimeType: addSimpleAttachmentDisplayKindToMimeType(attachment),
+						displayName: attachment.label,
+					},
 				};
 			}
 			return undefined;
 		}
 		if (attachment.type === MessageAttachmentKind.EmbeddedResource) {
-			return { type: 'blob' as const, data: attachment.data, mimeType: attachment.contentType, displayName: attachment.label };
+			return { sdkAttachment: { type: 'blob' as const, data: attachment.data, mimeType: attachment.contentType, displayName: attachment.label } };
 		}
 		if (attachment.type !== MessageAttachmentKind.Resource || attachment.displayKind === 'skill') {
 			return undefined;
 		}
 		const uri = URI.parse(attachment.uri);
 		const path = this._sdkAttachmentPath(uri);
+		const displayName = attachment.label ?? path;
+		const isSnapshot = isHostSnapshotAttachment(attachment);
+
+		// Verified host-created snapshots are delivered inline as `blob` attachments only when the
+		// effective sandbox policy makes the session attachments folder unreadable, so the runtime's
+		// sandbox filesystem gate does not withhold user-supplied bytes without affecting normal
+		// sessions (#352803). Selections already inline their text on the `selection` path below.
+		if (!attachment.selection && isSnapshot) {
+			const inlineBlob = await this._tryInlineHostSnapshot(attachment, uri, displayName);
+			if (inlineBlob) {
+				return { sdkAttachment: inlineBlob };
+			}
+		}
+
 		if (this._launchPlan.virtualSessionFs && uri.scheme === Schemas.file && path !== this._pathMapper.toSdkPath(uri)) {
 			// Host snapshots must live in the provider's state namespace for the virtual runtime to read them.
 			if ((await this._fileService.stat(uri)).isDirectory) {
@@ -8808,9 +8915,9 @@ export class CopilotAgentSession extends Disposable {
 			}
 			await this._launchPlan.virtualSessionFs.writeFileBytes(path, (await this._fileService.readFile(uri)).value.buffer);
 		}
-		const displayName = attachment.label ?? path;
-		// A host-created snapshot (pasted content, unsaved editor, git: diff, …) is shaped like any other
-		// resource here (file or selection). Its read-only signal is carried separately on the prompt — via
+		const readonlySnapshotPath = isSnapshot ? path : undefined;
+		// A host-created snapshot (pasted content, unsaved editor, git: diff, …) that remains a file
+		// or selection reference carries its read-only signal separately on the prompt — via
 		// `additionalContext` on the main turn and a `<reminder>` note on steering (see
 		// `_snapshotReadonlyReminder`) — because the runtime drops a file attachment's `displayName` for text
 		// snapshots, rendering only the path in `<tagged_files>` (#331154). Selected snapshots therefore keep
@@ -8818,17 +8925,95 @@ export class CopilotAgentSession extends Disposable {
 		if (attachment.selection) {
 			try {
 				const text = await this._readSelectedText(uri, attachment.selection.range);
-				return { type: 'selection' as const, filePath: path, displayName, text, selection: attachment.selection.range };
+				return { sdkAttachment: { type: 'selection' as const, filePath: path, displayName, text, selection: attachment.selection.range }, readonlySnapshotPath };
 			} catch (err) {
 				this._logService.warn(`[Copilot:${this.sessionId}] Failed to read selected text for ${uri.toString()}: ${err}`);
-				return { type: 'file' as const, path, displayName };
+				return { sdkAttachment: { type: 'file' as const, path, displayName }, readonlySnapshotPath };
 			}
 		}
 		if (attachment.displayKind === 'selection') {
-			return { type: 'file' as const, path, displayName };
+			return { sdkAttachment: { type: 'file' as const, path, displayName }, readonlySnapshotPath };
 		}
 		const type = attachment.displayKind === 'directory' ? 'directory' : 'file';
-		return { type, path, displayName };
+		return { sdkAttachment: { type, path, displayName }, readonlySnapshotPath };
+	}
+
+	private async _isWithinSessionAttachmentDirectory(uri: URI): Promise<boolean> {
+		if (uri.scheme !== Schemas.file) {
+			return false;
+		}
+		const match = await firstParallel(
+			this._sandbox.getSessionAttachmentDirectories().map(async attachmentDirectory => {
+				try {
+					return await isPathWithinDirectory(uri.fsPath, attachmentDirectory, this._realpath);
+				} catch (error) {
+					this._logService.warn(`[Copilot:${this.sessionId}] Could not verify host snapshot containment: ${uri.toString()}`, error);
+					return false;
+				}
+			}),
+			isMatch => isMatch,
+			false,
+		);
+		return match === true;
+	}
+
+	/**
+	 * Reads a verified host-created snapshot canonically contained under this chat's session
+	 * attachments directory and returns it as an inline SDK `blob` attachment when the effective
+	 * sandbox policy blocks reading the snapshot path. Returns `undefined` to keep the normal file
+	 * path when the snapshot path is readable, outside canonical session attachment storage,
+	 * unreadable on disk, or outside inline size/MIME limits.
+	 */
+	private async _tryInlineHostSnapshot(attachment: MessageResourceAttachment, uri: URI, displayName: string): Promise<CopilotSdkAttachment | undefined> {
+		if (attachment.displayKind === 'directory' || !this._sandbox.isPathUnreadable(uri) || !(await this._isWithinSessionAttachmentDirectory(uri))) {
+			return undefined;
+		}
+		const metaContentType = normalizeAttachmentMimeType(readHostSnapshotAttachmentMeta(attachment)?.contentType);
+		const detectedMediaMime = normalizeAttachmentMimeType(getMediaMime(uri.path));
+		const nativeDocMime = COPILOT_SDK_NATIVE_DOCUMENT_MIME_BY_EXTENSION[extname(uri).toLowerCase()];
+		const declaredMime = metaContentType ?? detectedMediaMime ?? nativeDocMime;
+		const isBinaryImage = declaredMime !== undefined && COPILOT_SDK_BINARY_IMAGE_MIME_TYPES.has(declaredMime);
+
+		try {
+			const stat = await this._fileService.stat(uri);
+			if (stat.isDirectory) {
+				return undefined;
+			}
+			const isNativeDocument = declaredMime !== undefined && COPILOT_SDK_NATIVE_DOCUMENT_MIME_TYPES.has(declaredMime);
+			const maxBytes = isBinaryImage || isNativeDocument
+				? COPILOT_SDK_NATIVE_DOCUMENT_BLOB_MAX_BYTES
+				: COPILOT_SDK_INLINE_TEXT_BLOB_MAX_BYTES;
+			if (typeof stat.size === 'number' && stat.size > maxBytes) {
+				this._logService.warn(`[Copilot:${this.sessionId}] Host snapshot ${uri.toString()} (${stat.size} bytes) exceeds inline blob limit (${maxBytes} bytes); keeping file reference`);
+				return undefined;
+			}
+			const content = await this._fileService.readFile(uri, { limits: { size: maxBytes } });
+			const bytes = content.value;
+			if (bytes.byteLength > maxBytes) {
+				return undefined;
+			}
+			let mimeType: string | undefined;
+			if (isBinaryImage || isNativeDocument) {
+				mimeType = declaredMime;
+			} else if (declaredMime === 'image/svg+xml') {
+				mimeType = 'text/xml';
+			} else if (declaredMime !== undefined && isCopilotInlineTextBlobMimeType(declaredMime)) {
+				mimeType = declaredMime;
+			} else if (declaredMime === undefined && isUtf8TextBytes(bytes.buffer)) {
+				mimeType = 'text/plain';
+			} else {
+				return undefined;
+			}
+			return {
+				type: 'blob' as const,
+				data: encodeBase64(bytes),
+				mimeType,
+				displayName,
+			};
+		} catch (err) {
+			this._logService.warn(`[Copilot:${this.sessionId}] Failed to inline host snapshot ${uri.toString()}: ${getErrorMessage(err)}`);
+			return undefined;
+		}
 	}
 
 	private async _readSelectedText(uri: URI, range: { readonly start: { readonly line: number; readonly character: number }; readonly end: { readonly line: number; readonly character: number } }): Promise<string> {
@@ -8996,13 +9181,13 @@ export class CopilotAgentSession extends Disposable {
 				// earlier message recorded the same path and its update is still in flight. An unchanged config isn't re-sent.
 				await this._sandbox.applyConfig(false);
 			}
-			const { attachments: sdkAttachments, completionReferences } = await this._toSdkAttachments(steeringMessage.message.attachments);
+			const { attachments: sdkAttachments, completionReferences, readonlySnapshotPaths } = await this._toSdkAttachments(steeringMessage.message.attachments);
 			pending.completionReferences = completionReferences;
 			// Steering is injected into the active turn and never fires the SDK's `user-prompt-submitted`
 			// hook, so the read-only snapshot signal can't ride `additionalContext` here. Fold it into the
 			// prompt as a `<reminder>` block instead: the runtime forwards it to the model, and the host's
 			// `stripPromptScaffolding` removes it from the displayed message (#331154).
-			const snapshotReminder = this._attachmentReminder(steeringMessage.message.attachments);
+			const snapshotReminder = this._attachmentReminder(steeringMessage.message.attachments, readonlySnapshotPaths);
 			const steeringPrompt = snapshotReminder
 				? `${steeringMessage.message.text}\n\n<reminder>\n${snapshotReminder}\n</reminder>`
 				: steeringMessage.message.text;
@@ -10149,13 +10334,13 @@ export class CopilotAgentSession extends Disposable {
 			const judgeRationale = assessment ? (assessment.status === 'completed' ? assessment.rationale : undefined) : autoApproval?.reason;
 			const judgeRecommendation = assessment?.status === 'completed' ? assessment.recommendation : recommendation;
 			const judgeApproved = judgeRecommendation === 'approve';
-			const requiresUserConfirmation = judgeRecommendation === 'requireApproval';
-			const canAutoApprove = !managedApprovalRequired && !requiresUserConfirmation;
+			const reviewerRequiresConfirmation = judgeRecommendation === 'requireApproval';
+			const canAutoApprove = !managedApprovalRequired && !reviewerRequiresConfirmation;
 			if (canAutoApprove && request.kind === 'custom-tool' && this._mcpRoutingProxies.has(request.toolName)) {
 				this._logService.info(`[Copilot:${this.sessionId}] Auto-approving MCP routing proxy ${request.toolName}`);
 				return attributePermissionResult({ kind: 'approve-once' }, 'host_policy');
 			}
-			if (recommendation === 'approve' && !requiresUserConfirmation && !requestSandboxBypass) {
+			if (recommendation === 'approve' && !reviewerRequiresConfirmation && !requestSandboxBypass) {
 				if (request.kind === 'custom-tool'
 					&& typeof request.toolName === 'string'
 					&& this._clientToolNames.has(this._clientToolName(request.toolName))
@@ -10444,8 +10629,9 @@ export class CopilotAgentSession extends Disposable {
 				mcpToolName: request.kind === 'mcp'
 					? (promptRequest?.kind === 'mcp' ? promptRequest.toolName : undefined) ?? trackedToolCall?.meta?.mcpToolName
 					: undefined,
-				managedApprovalRequired,
-				...(requiresUserConfirmation ? { requiresUserConfirmation: true } : {}),
+				approvalRequirement: managedApprovalRequired
+					? AgentApprovalRequirement.Managed
+					: reviewerRequiresConfirmation ? AgentApprovalRequirement.AssistedReview : undefined,
 				requestSandboxBypass,
 				requestSandboxPermissive,
 				shellLanguage,
@@ -10606,7 +10792,7 @@ export class CopilotAgentSession extends Disposable {
 			if (event.chat !== this._chatChannelUri.toString()) {
 				return;
 			}
-			if (Object.hasOwn(event.config, SessionConfigKey.AutoApprove) || Object.hasOwn(event.config, SessionConfigKey.SandboxEnabled) || Object.hasOwn(event.config, SESSION_SANDBOX_PATHS_CHANGED)) {
+			if (Object.hasOwn(event.config, SessionConfigKey.AutoApprove) || Object.hasOwn(event.config, SessionConfigKey.SandboxEnabled) || Object.hasOwn(event.config, SessionConfigKey.SandboxSource) || Object.hasOwn(event.config, SESSION_SANDBOX_PATHS_CHANGED)) {
 				void this._syncPermissionModeAfterConfigChange(event);
 			}
 			if (Object.hasOwn(event.config, SessionConfigKey.ShellInitScripts)) {
@@ -11275,7 +11461,7 @@ export class CopilotAgentSession extends Disposable {
 			// is set.
 			parentToolCallId,
 			requestSandboxBypass: true,
-			managedApprovalRequired,
+			approvalRequirement: managedApprovalRequired ? AgentApprovalRequirement.Managed : undefined,
 		});
 
 		const decision = await pendingPermission;
@@ -12433,7 +12619,11 @@ export class CopilotAgentSession extends Disposable {
 			if (this._shouldDropUnmappedSubagentEvent(e, 'assistant.message_delta')) {
 				return;
 			}
-			this._emitMarkdownDelta(e.data.deltaContent, this._parentToolCallIdForSubagentEvent(e));
+			const deltaParentToolCallId = this._parentToolCallIdForSubagentEvent(e);
+			if (deltaParentToolCallId === undefined && e.data.deltaContent) {
+				this._markRootAnswer();
+			}
+			this._emitMarkdownDelta(e.data.deltaContent, deltaParentToolCallId);
 		}));
 
 		// A phase's streamed reasoning arrives again in its complete message, which shows the reasoning only when it did not stream.
@@ -12464,6 +12654,9 @@ export class CopilotAgentSession extends Disposable {
 			if (e.data.content && !contentStreamed && (isFusionMessage || (!state?.markdownPartIds.has(markdownScope) && !this._reasoningTiming.hasMarkdown(contentParentToolCallId)))) {
 				const partId = generateUuid();
 				state?.markdownPartIds.set(markdownScope, partId);
+				if (contentParentToolCallId === undefined) {
+					this._markRootAnswer();
+				}
 				this._emitAction({
 					type: ActionType.ChatResponsePart,
 					turnId: this._turnId,
@@ -13504,7 +13697,14 @@ export class CopilotAgentSession extends Disposable {
 			}
 			this._completeActiveRepoInfoTelemetry();
 			const steeredFromTurnContext = this.turnInteractionCorrelation.getSteeringContext(turn.id);
-			this._completeActiveTurn();
+			// Fusion can commit a phase whose model call was blocked on its static context, ending the turn without a
+			// `session.error` or an answer; report the block rather than a silent, empty completion.
+			if (!e.agentId && this._currentTurn.value?.staticContextBlocked) {
+				this._logService.info(`[Copilot:${sessionId}] Turn ${turn.id} ended without an answer after a static-context block; failing it`);
+				this.failActiveTurn(createStaticContextBlockedError());
+			} else {
+				this._completeActiveTurn();
+			}
 			if (!e.agentId && !e.data.aborted) {
 				const steering = [...this._pendingSteeringFlips.values()].find(pending => pending.sdkSend && !pending.promotedTurnId && !pending.withdrawing);
 				if (steering) {
@@ -14640,13 +14840,24 @@ export class CopilotAgentSession extends Disposable {
 
 	private _applyMcpServerList(servers: McpServer[]): void {
 		const serverNames = new Set(servers.map(server => server.name));
+		const unconfiguredConnectorServers = this._unconfiguredCopilotConnectorServers(serverNames);
+		for (const server of unconfiguredConnectorServers) {
+			serverNames.add(server.name);
+		}
 		for (const serverName of this._lastMcpAuthRequirements.keys()) {
 			if (!serverNames.has(serverName)) {
 				this._lastMcpAuthRequirements.delete(serverName);
 			}
 		}
-		this._mcpInventoryProvenance = new Map(servers.map(server => [server.name, { source: server.source, sourcePlugin: server.sourcePlugin, url: server.url }]));
-		const sdkServers = servers.map(server => this._toSdkMcpServer(server));
+		const provenance = new Map<string, Pick<McpServer, 'source' | 'sourcePlugin' | 'url'>>(servers.map(server => [server.name, { source: server.source, sourcePlugin: server.sourcePlugin, url: server.url }]));
+		for (const { name } of unconfiguredConnectorServers) {
+			const previous = this._mcpInventoryProvenance.get(name);
+			if (previous) {
+				provenance.set(name, previous);
+			}
+		}
+		this._mcpInventoryProvenance = provenance;
+		const sdkServers = [...servers.map(server => this._toSdkMcpServer(server)), ...unconfiguredConnectorServers];
 		this._mcpCustomizations.applyAll(sdkServers);
 		for (const server of servers) {
 			if (server.enabled === undefined) {
@@ -14659,6 +14870,24 @@ export class CopilotAgentSession extends Disposable {
 				this._mcpConfiguredEnablement.delete(name);
 			}
 		}
+	}
+
+	/**
+	 * Connector servers this session still owns but the configured inventory omits: the runtime lists a Connector
+	 * without a live server configuration (`not_configured`, such as one that failed to authorize) only through status
+	 * events, which it does not repeat. Keeps such a published server, settled as stopped unless it reports an error
+	 * or needs authentication, so a later inventory read does not remove it from the session.
+	 */
+	private _unconfiguredCopilotConnectorServers(listed: ReadonlySet<string>): ISdkMcpServer[] {
+		const out: ISdkMcpServer[] = [];
+		for (const [name, connector] of this._copilotConnectorServers) {
+			const state = listed.has(name) ? undefined : this._mcpCustomizations.stateForServer(name);
+			if (state) {
+				const settled = state.kind === McpServerStatus.Error || state.kind === McpServerStatus.AuthRequired || state.kind === McpServerStatus.Stopped;
+				out.push({ name, displayName: connector.displayName, state: settled ? state : { kind: McpServerStatus.Stopped } });
+			}
+		}
+		return out;
 	}
 
 	/** Promotes a delivered OAuth token to Starting, then refreshes inventory without treating it as Ready. */
@@ -15388,6 +15617,7 @@ export class CopilotAgentSession extends Disposable {
 		}
 		const summary = getTaskCompleteMarkdown(pending.parameters, pending.toolOutput, review);
 		if (summary) {
+			this._markRootAnswer();
 			this._emitAction({
 				type: ActionType.ChatResponsePart,
 				turnId: pending.turnId,
@@ -15749,7 +15979,14 @@ export class CopilotAgentSession extends Disposable {
 			const data = e.data.kind === 'startup' || e.data.kind === 'server_error'
 				? (({ errorMessage: _, ...data }) => data)(e.data)
 				: e.data;
-			this._logService.trace(`[Copilot:${sessionId}] session.indexed_search: ${safeStringify(data)}`);
+			// Startup outcomes, state changes and server failures are rare and explain indexed-search load in
+			// exported logs at the default level; per-update incremental progress stays at trace.
+			const message = `[Copilot:${sessionId}] session.indexed_search: ${safeStringify(data)}`;
+			if (data.kind === 'incremental') {
+				this._logService.trace(message);
+			} else {
+				this._logService.info(message);
+			}
 		}));
 
 		store.add(wrapper.onExtensionsLoaded(e => {
@@ -15885,6 +16122,9 @@ export class CopilotAgentSession extends Disposable {
 			// Sent after the hook ended, without naming it.
 			if (e.data.warningType === HOOK_OUTPUT_WARNING_TYPE) {
 				this._showHookNotice(createHookWarningNotification(undefined, e.data.message), e);
+			}
+			if (e.data.warningType === STATIC_CONTEXT_BLOCKED_WARNING_TYPE && !e.agentId && this._currentTurn.value) {
+				this._currentTurn.value.staticContextBlocked = true;
 			}
 		}));
 
