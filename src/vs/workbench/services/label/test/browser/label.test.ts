@@ -7,7 +7,7 @@ import * as resources from '../../../../../base/common/resources.js';
 import assert from 'assert';
 import { TestEnvironmentService, TestLifecycleService, TestPathService, TestRemoteAgentService } from '../../../../test/browser/workbenchTestServices.js';
 import { URI } from '../../../../../base/common/uri.js';
-import { LabelService } from '../../common/labelService.js';
+import { LabelService, ResourceLabelFormattersHandler } from '../../common/labelService.js';
 import { TestContextService, TestStorageService } from '../../../../test/common/workbenchTestServices.js';
 import { WorkbenchMode, Workspace as BaseWorkspace, WorkspaceFolder } from '../../../../../platform/workspace/common/workspace.js';
 import { TestWorkspace, Workspace } from '../../../../../platform/workspace/test/common/testWorkspace.js';
@@ -17,9 +17,12 @@ import { Memento } from '../../../../common/memento.js';
 import { ResourceLabelFormatter, Verbosity } from '../../../../../platform/label/common/label.js';
 import { sep } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { Schemas } from '../../../../../base/common/network.js';
+import { ExtensionIdentifier } from '../../../../../platform/extensions/common/extensions.js';
+import { nullExtensionDescription } from '../../../extensions/common/extensions.js';
+import { ExtensionMessageCollector, ExtensionsRegistry } from '../../../extensions/common/extensionsRegistry.js';
 import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
 
 const uriIdentityService = {
@@ -37,7 +40,26 @@ suite('URI Label', () => {
 		labelService = new LabelService(TestEnvironmentService, new TestContextService(), new TestPathService(URI.file('/foobar')), new TestRemoteAgentService(), storageService, new TestLifecycleService(), uriIdentityService);
 	});
 
-	ensureNoDisposablesAreLeakedInTestSuite();
+	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('removing an extension unregisters its resource label formatters', () => {
+		const point = ExtensionsRegistry.getExtensionPoints().find(point => point.name === 'resourceLabelFormatters')!;
+		const description = { ...nullExtensionDescription, identifier: new ExtensionIdentifier('test.labels') };
+		const resource = URI.parse('project:/readme');
+		const originalLabel = labelService.getUriLabel(resource);
+		disposables.add(new ResourceLabelFormattersHandler(labelService));
+		disposables.add(toDisposable(() => point.acceptUsers([])));
+
+		point.acceptUsers([{
+			description,
+			value: [{ scheme: 'project', formatting: { label: 'Project ${path}', separator: '/' } }],
+			collector: new ExtensionMessageCollector(message => assert.fail(message.message), description, point.name)
+		}]);
+		assert.strictEqual(labelService.getUriLabel(resource), 'Project /readme');
+
+		point.acceptUsers([]);
+		assert.strictEqual(labelService.getUriLabel(resource), originalLabel);
+	});
 
 	test('custom scheme', function () {
 		labelService.registerFormatter({
