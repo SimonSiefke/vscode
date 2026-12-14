@@ -61,14 +61,7 @@ suite('MainThreadDebugService', () => {
 		assert.strictEqual(registrationDisposed, true);
 	});
 
-	test('disposes debug adapter descriptor factory registrations when they are unregistered', async () => {
-		let registrationDisposed = false;
-		const adapterManager = new class extends mock<IAdapterManager>() {
-			override registerDebugAdapterDescriptorFactory(_factory: IDebugAdapterDescriptorFactory) {
-				return toDisposable(() => registrationDisposed = true);
-			}
-			override unregisterDebugAdapterDescriptorFactory(_factory: IDebugAdapterDescriptorFactory): void { }
-		};
+	function createServiceWithAdapterManager(adapterManager: IAdapterManager): MainThreadDebugService {
 		const model = new class extends mock<IDebugModel>() {
 			override readonly onDidChangeBreakpoints = Event.None;
 			override getBreakpoints() { return []; }
@@ -93,11 +86,40 @@ suite('MainThreadDebugService', () => {
 			override readonly extensionHostKind = ExtensionHostKind.LocalProcess;
 			override getProxy(): any { return {}; }
 		};
-		const service = store.add(new MainThreadDebugService(
+		return store.add(new MainThreadDebugService(
 			extHostContext,
 			debugService,
 			new class extends mock<IDebugVisualizerService>() { }
 		));
+	}
+
+	test('replaces the debug adapter factory before registering the updated debug types', () => {
+		const registeredTypes = new Set<string>();
+		const adapterManager = new class extends mock<IAdapterManager>() {
+			override registerDebugAdapterFactory(types: string[]) {
+				types.forEach(type => registeredTypes.add(type));
+				return toDisposable(() => types.forEach(type => registeredTypes.delete(type)));
+			}
+		};
+		const service = createServiceWithAdapterManager(adapterManager);
+
+		service.$registerDebugTypes(['shared', 'removed']);
+		service.$registerDebugTypes(['shared', 'added']);
+		assert.deepStrictEqual([...registeredTypes], ['shared', 'added']);
+
+		service.dispose();
+		assert.strictEqual(registeredTypes.size, 0);
+	});
+
+	test('disposes debug adapter descriptor factory registrations when they are unregistered', async () => {
+		let registrationDisposed = false;
+		const adapterManager = new class extends mock<IAdapterManager>() {
+			override registerDebugAdapterDescriptorFactory(_factory: IDebugAdapterDescriptorFactory) {
+				return toDisposable(() => registrationDisposed = true);
+			}
+			override unregisterDebugAdapterDescriptorFactory(_factory: IDebugAdapterDescriptorFactory): void { }
+		};
+		const service = createServiceWithAdapterManager(adapterManager);
 
 		await service.$registerDebugAdapterDescriptorFactory('test', 1);
 		service.$unregisterDebugAdapterDescriptorFactory(1);

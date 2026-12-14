@@ -229,7 +229,11 @@ export class AdapterManager extends Disposable implements IAdapterManager {
 
 		return {
 			dispose: () => {
-				debugTypes.forEach(debugType => this.debugAdapterFactories.delete(debugType));
+				for (const debugType of debugTypes) {
+					if (this.debugAdapterFactories.get(debugType) === debugAdapterLauncher) {
+						this.debugAdapterFactories.delete(debugType);
+					}
+				}
 			}
 		};
 	}
