@@ -20,7 +20,7 @@ import { toAgentMergeMessageMeta } from '../../../../../../platform/agentHost/co
 import { toAgentWorkspaceContinuationMessageMeta } from '../../../../../../platform/agentHost/common/meta/agentWorkspaceContinuationMeta.js';
 import { AgentSubscriptionManager, IAgentSubscription } from '../../../../../../platform/agentHost/common/state/agentSubscription.js';
 import { chatReducer } from '../../../../../../platform/agentHost/common/state/protocol/channels-chat/reducer.js';
-import { ActionType } from '../../../../../../platform/agentHost/common/state/sessionActions.js';
+import { ActionType, INotification, NotificationType } from '../../../../../../platform/agentHost/common/state/sessionActions.js';
 import { chatTurnComplete } from '../../../../../../platform/agentHost/test/common/chatActionBuilders.js';
 import {
 	buildChatUri,
@@ -31,6 +31,7 @@ import {
 	createSessionState,
 	MessageKind,
 	ResponsePartKind,
+	ROOT_STATE_URI,
 	SessionLifecycle,
 	SessionStatus,
 	StateComponents,
@@ -54,7 +55,10 @@ import { AUTHORITATIVE_EMPTY_CHAT_RESPONSE_FILE_CHANGES, IChatResponseFileEdit }
 class FakeAgentConnection extends mock<IAgentConnection>() {
 	override readonly clientId = 'test-client';
 
-	constructor(override readonly resourceUris: IAgentHostResourceUriMapper = createAgentHostResourceUriMapper('authority-1')) {
+	constructor(
+		override readonly resourceUris: IAgentHostResourceUriMapper = createAgentHostResourceUriMapper('authority-1'),
+		override readonly onDidNotification: Event<INotification> = Event.None,
+	) {
 		super();
 	}
 
@@ -379,6 +383,7 @@ suite('AgentHostResponseFileChangesProvider', () => {
 			return { resource: key, state, fromSeq: 0 };
 		}, () => { }));
 		const connection = new class extends mock<IAgentConnection>() {
+			override readonly onDidNotification = Event.None;
 			override readonly resourceUris = createAgentHostResourceUriMapper(authority);
 			override getSubscription<T extends StateComponents>(kind: T, resource: URI, owner: string): IReference<IAgentSubscription<ComponentToState[T]>> {
 				return manager.getSubscription<ComponentToState[T]>(kind, resource, owner);
@@ -1680,6 +1685,39 @@ suite('AgentHostResponseFileChangesProvider', () => {
 			sessions: 1000,
 			chats: 1000,
 			activeSubscriptions: 0,
+		});
+	});
+
+	test('evicts the file-change caches for a removed session', () => {
+		const notifications = store.add(new Emitter<INotification>());
+		const conn = new FakeAgentConnection(createAgentHostResourceUriMapper(authority), notifications.event);
+		const provider = store.add(new AgentHostResponseFileChangesProvider(
+			conn, authority, resource => resource, resource => URI.parse(buildDefaultChatUri(resource.toString())), new NullLogService(),
+		));
+		const otherSession = URI.parse('copilot:/sess-10');
+		const removedChanges = provider.getChangesForRequest(backendSession, 't1');
+		const removedEdits = provider.getFileEditsForRequest(backendSession, 't1');
+		const remainingChanges = provider.getChangesForRequest(otherSession, 't1');
+		const remainingEdits = provider.getFileEditsForRequest(otherSession, 't1');
+
+		notifications.fire({ type: NotificationType.SessionRemoved, channel: ROOT_STATE_URI, session: backendSession.toString() });
+
+		const sessionSources = Reflect.get(provider, '_sessionSources') as { readonly size: number };
+		const chatSources = Reflect.get(provider, '_chatSources') as { readonly size: number };
+		assert.deepStrictEqual({
+			sessionSources: sessionSources.size,
+			chatSources: chatSources.size,
+			keptChanges: provider.getChangesForRequest(otherSession, 't1') === remainingChanges,
+			keptEdits: provider.getFileEditsForRequest(otherSession, 't1') === remainingEdits,
+			replacedChanges: provider.getChangesForRequest(backendSession, 't1') !== removedChanges,
+			replacedEdits: provider.getFileEditsForRequest(backendSession, 't1') !== removedEdits,
+		}, {
+			sessionSources: 1,
+			chatSources: 1,
+			keptChanges: true,
+			keptEdits: true,
+			replacedChanges: true,
+			replacedEdits: true,
 		});
 	});
 
