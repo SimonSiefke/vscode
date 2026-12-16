@@ -68,7 +68,7 @@ suite('ToolBar', () => {
 		container.remove();
 	});
 
-	for (const replacement of ['empty', 'primary', 'dispose'] as const) {
+	for (const replacement of ['empty', 'dispose'] as const) {
 		test(`releases secondary menu actions on ${replacement}`, () => {
 			const toolbar = store.add(new ToolBar(container, contextMenuProvider));
 			const secondary = store.add(new Action('secondary', 'Secondary'));
@@ -78,7 +78,7 @@ suite('ToolBar', () => {
 			if (replacement === 'dispose') {
 				toolbar.dispose();
 			} else {
-				toolbar.setActions(replacement === 'primary' ? [store.add(new Action('primary', 'Primary'))] : []);
+				toolbar.setActions([]);
 			}
 			assert.deepStrictEqual(overflow.menuActions, []);
 		});

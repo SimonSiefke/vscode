@@ -11,7 +11,7 @@ import { unthemedInboxStyles } from '../../../../base/browser/ui/inputbox/inputB
 import { unthemedButtonStyles } from '../../../../base/browser/ui/button/button.js';
 import { unthemedListStyles } from '../../../../base/browser/ui/list/listWidget.js';
 import { unthemedToggleStyles } from '../../../../base/browser/ui/toggle/toggle.js';
-import { ToggleMenuAction, ToolBar } from '../../../../base/browser/ui/toolbar/toolbar.js';
+import { ToggleMenuAction } from '../../../../base/browser/ui/toolbar/toolbar.js';
 import { Event } from '../../../../base/common/event.js';
 import { DeferredPromise, raceTimeout, timeout } from '../../../../base/common/async.js';
 import { IMarkdownString, MarkdownString } from '../../../../base/common/htmlContent.js';
@@ -169,7 +169,7 @@ suite('QuickInput', () => { // https://github.com/microsoft/vscode/issues/147543
 	suite('cached row lifecycle', () => {
 		interface CachedRow {
 			readonly domNode: HTMLElement;
-			readonly templateData: readonly { readonly templateData?: { readonly element?: { readonly item?: IQuickPickItem }; readonly toolBar?: ToolBar } }[];
+			readonly templateData: readonly { readonly templateData?: { readonly element?: { readonly item?: IQuickPickItem }; readonly toolBar?: { readonly toggleMenuAction: ToggleMenuAction } } }[];
 		}
 
 		function cachedRows(): CachedRow[] {
@@ -199,7 +199,7 @@ suite('QuickInput', () => { // https://github.com/microsoft/vscode/issues/147543
 		}
 
 		function cachedMenus(): ToggleMenuAction[] {
-			return cachedRows().flatMap(row => row.templateData.flatMap(data => data.templateData?.toolBar ? [Reflect.get(data.templateData.toolBar, 'toggleMenuAction') as ToggleMenuAction] : []));
+			return cachedRows().flatMap(row => row.templateData.flatMap(data => data.templateData?.toolBar ? [data.templateData.toolBar.toggleMenuAction] : []));
 		}
 
 		setup(() => {
@@ -279,8 +279,9 @@ suite('QuickInput', () => { // https://github.com/microsoft/vscode/issues/147543
 			quickpick.show();
 			quickpick.items = [];
 			assert.ok(cachedRows().length >= 1);
-			cachedRows()[0].domNode.querySelector<HTMLElement>('.quick-input-list-label')!.click();
-			assert.deepStrictEqual(quickpick.selectedItems, []);
+			const row = cachedRows()[0].domNode;
+			row.querySelector<HTMLElement>('.quick-input-list-label')!.click();
+			assert.deepStrictEqual({ checked: row.querySelector('.monaco-checkbox')?.getAttribute('aria-checked'), selected: quickpick.selectedItems }, { checked: 'false', selected: [] });
 		});
 
 		test('cached rows release each retired catalog during repeated replacements', () => {
@@ -335,7 +336,7 @@ suite('QuickInput', () => { // https://github.com/microsoft/vscode/issues/147543
 			quickpick.show();
 			quickpick.items = [];
 			const menu = cachedMenus()[0];
-			assert.deepStrictEqual(menu.menuActions, []);
+			assert.strictEqual(menu.menuActions.length, 0);
 			quickpick.items = [{ label: 'current', buttons: [{ iconClass: 'codicon-add', secondary: true }] }];
 			assert.strictEqual(menu.menuActions.length, 1);
 			await menu.menuActions[0].run();
