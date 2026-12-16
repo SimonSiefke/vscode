@@ -137,6 +137,50 @@ suite('Window', () => {
 		});
 	});
 
+	test('timeouts and intervals of a window share one native timer', async function () {
+		return runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const disposables = new DisposableStore();
+			const nativeTimers = new Set<number>();
+			const calls: string[] = [];
+
+			// eslint-disable-next-line local/code-no-any-casts
+			const targetWindow = {
+				setTimeout: function (callback: Function, delay: number, ...args: unknown[]): number {
+					const handle = mainWindow.setTimeout(() => {
+						nativeTimers.delete(handle);
+						callback(...args);
+					}, delay);
+					nativeTimers.add(handle);
+					return handle;
+				},
+				clearTimeout: function (handle: number): void {
+					nativeTimers.delete(handle);
+					mainWindow.clearTimeout(handle);
+				},
+				setInterval: () => { throw new Error('native setInterval must not be used'); },
+				clearInterval: () => { throw new Error('native clearInterval must not be used'); }
+			} as any;
+			const windows: IRegisteredCodeWindow[] = [{ window: targetWindow, disposables }];
+			disposables.add(new TestWindow(targetWindow, { getWindowsCount: () => windows.length, getWindows: () => windows }));
+
+			targetWindow.setTimeout((value: string) => calls.push(value), 300, 'timeout 300');
+			const cancelled = targetWindow.setTimeout(() => calls.push('cancelled'), 100);
+			targetWindow.setTimeout(() => calls.push('timeout 200'), 200);
+			const interval = targetWindow.setInterval(() => calls.push('interval'), 150);
+			targetWindow.clearTimeout(cancelled);
+			assert.strictEqual(nativeTimers.size, 1);
+
+			await timeout(320);
+			assert.deepStrictEqual(calls, ['interval', 'timeout 200', 'timeout 300', 'interval']);
+			assert.strictEqual(nativeTimers.size, 1);
+
+			targetWindow.clearInterval(interval);
+			assert.strictEqual(nativeTimers.size, 0);
+
+			disposables.dispose();
+		});
+	});
+
 	test('multi window aware setTimeout()', async function () {
 		return runWithFakedTimers({ useFakeTimers: true }, async () => {
 			const disposables = new DisposableStore();
@@ -149,6 +193,7 @@ suite('Window', () => {
 
 			const setTimeoutCalls: number[] = [];
 			const clearTimeoutCalls: number[] = [];
+			const firedWindows: number[] = [];
 
 			function createWindow(id: number, slow?: boolean) {
 				// eslint-disable-next-line local/code-no-any-casts
@@ -156,7 +201,10 @@ suite('Window', () => {
 					setTimeout: function (callback: Function, delay: number, ...args: unknown[]): number {
 						setTimeoutCalls.push(id);
 
-						return mainWindow.setTimeout(() => callback(id), slow ? delay * 2 : delay, ...args);
+						return mainWindow.setTimeout(() => {
+							firedWindows.push(id);
+							callback();
+						}, slow ? delay * 2 : delay, ...args);
 					},
 					clearTimeout: function (timeoutId: number): void {
 						clearTimeoutCalls.push(id);
@@ -249,8 +297,8 @@ suite('Window', () => {
 			];
 
 			await new Promise<void>((resolve, reject) => {
-				window1.setTimeout((windowId: number) => {
-					if (!called && windowId === 1) {
+				window1.setTimeout(() => {
+					if (!called && firedWindows.at(-1) === 1) {
 						called = true;
 						resolve();
 					} else if (called) {

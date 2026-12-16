@@ -30,6 +30,7 @@ import { IHostService } from '../services/host/browser/host.js';
 import { registerWindowDriver } from '../services/driver/browser/driver.js';
 import { CodeWindow, isAuxiliaryWindow, mainWindow } from '../../base/browser/window.js';
 import { createSingleCallFunction } from '../../base/common/functional.js';
+import { TimerScheduler } from '../../base/common/timerScheduler.js';
 import { IConfigurationService } from '../../platform/configuration/common/configuration.js';
 import { IWorkbenchEnvironmentService } from '../services/environment/common/environmentService.js';
 import { MarkdownString } from '../../base/common/htmlContent.js';
@@ -131,10 +132,14 @@ export abstract class BaseWindow extends Disposable {
 
 	protected enableMultiWindowAwareTimeout(targetWindow: Window, dom = { getWindowsCount, getWindows }): void {
 
-		// Override `setTimeout` and `clearTimeout` on the provided window to make
-		// sure timeouts are dispatched to all opened windows. Some browsers may decide
-		// to throttle timeouts in minimized windows, so with this we can ensure the
-		// timeout is scheduled without being throttled (unless all windows are minimized).
+		// Override `setTimeout`, `setInterval` and their `clear*` counterparts on the
+		// provided window so that:
+		// - all timeouts and intervals of the window share a single native timer that
+		//   is armed for the earliest deadline only (see `TimerScheduler`)
+		// - that native timer is dispatched to all opened windows. Some browsers may
+		//   decide to throttle timeouts in minimized windows, so with this we can ensure
+		//   the timeout is scheduled without being throttled (unless all windows are
+		//   minimized).
 
 		const originalSetTimeout = targetWindow.setTimeout;
 		Object.defineProperty(targetWindow, 'vscodeOriginalSetTimeout', { get: () => originalSetTimeout });
@@ -142,9 +147,12 @@ export abstract class BaseWindow extends Disposable {
 		const originalClearTimeout = targetWindow.clearTimeout;
 		Object.defineProperty(targetWindow, 'vscodeOriginalClearTimeout', { get: () => originalClearTimeout });
 
-		targetWindow.setTimeout = function (this: unknown, handler: TimerHandler, timeout = 0, ...args: unknown[]): number {
-			if (dom.getWindowsCount() === 1 || typeof handler === 'string' || timeout === 0 /* immediates are never throttled */) {
-				return originalSetTimeout.apply(this, [handler, timeout, ...args]);
+		const originalSetInterval = targetWindow.setInterval;
+		const originalClearInterval = targetWindow.clearInterval;
+
+		const multiWindowSetTimeout = (handler: () => void, timeout: number): number => {
+			if (dom.getWindowsCount() === 1 || timeout === 0 /* immediates are never throttled */) {
+				return originalSetTimeout.apply(targetWindow, [handler, timeout]);
 			}
 
 			const timeoutDisposables = new Set<IDisposable>();
@@ -165,16 +173,16 @@ export abstract class BaseWindow extends Disposable {
 				// this can happen for timeouts on unfocused windows
 				let didClear = false;
 
-				const handle = (window as { vscodeOriginalSetTimeout?: typeof window.setTimeout }).vscodeOriginalSetTimeout?.apply(this, [(...args: unknown[]) => {
+				const handle = (window as { vscodeOriginalSetTimeout?: typeof window.setTimeout }).vscodeOriginalSetTimeout?.apply(window, [() => {
 					if (didClear) {
 						return;
 					}
-					handlerFn(...args);
-				}, timeout, ...args]);
+					handlerFn();
+				}, timeout]);
 
 				const timeoutDisposable = toDisposable(() => {
 					didClear = true;
-					(window as { vscodeOriginalClearTimeout?: typeof window.clearTimeout }).vscodeOriginalClearTimeout?.apply(this, [handle]);
+					(window as { vscodeOriginalClearTimeout?: typeof window.clearTimeout }).vscodeOriginalClearTimeout?.apply(window, [handle]);
 					timeoutDisposables.delete(timeoutDisposable);
 					// Remove from the window's DisposableStore without re-disposing (we're already inside dispose)
 					disposables.deleteAndLeak(timeoutDisposable);
@@ -187,13 +195,70 @@ export abstract class BaseWindow extends Disposable {
 			return timeoutHandle;
 		};
 
-		targetWindow.clearTimeout = function (this: unknown, timeoutHandle: number | undefined): void {
-			const timeoutDisposables = typeof timeoutHandle === 'number' ? BaseWindow.TIMEOUT_DISPOSABLES.get(timeoutHandle) : undefined;
+		const multiWindowClearTimeout = (timeoutHandle: number): void => {
+			const timeoutDisposables = BaseWindow.TIMEOUT_DISPOSABLES.get(timeoutHandle);
 			if (timeoutDisposables) {
 				dispose(timeoutDisposables);
-				BaseWindow.TIMEOUT_DISPOSABLES.delete(timeoutHandle!);
+				BaseWindow.TIMEOUT_DISPOSABLES.delete(timeoutHandle);
 			} else {
+				originalClearTimeout.apply(targetWindow, [timeoutHandle]);
+			}
+		};
+
+		const scheduler = new TimerScheduler({
+			setTimeout: (callback, delay) => multiWindowSetTimeout(callback, delay),
+			clearTimeout: handle => multiWindowClearTimeout(handle as number),
+			now: () => performance.now() // one clock for all windows
+		});
+
+		// Like native timers, timeouts and intervals share one handle space, so
+		// `clearTimeout` can also clear an interval and the other way around.
+		const timers = new Map<number, IDisposable>();
+
+		const clearTimer = (timerHandle: number | undefined): boolean => {
+			const timer = typeof timerHandle === 'number' ? timers.get(timerHandle) : undefined;
+			if (!timer) {
+				return false;
+			}
+			timer.dispose();
+			timers.delete(timerHandle!);
+			return true;
+		};
+
+		targetWindow.setTimeout = function (this: unknown, handler: TimerHandler, timeout = 0, ...args: unknown[]): number {
+			if (typeof handler === 'string') {
+				return originalSetTimeout.apply(this, [handler, timeout, ...args]);
+			}
+
+			const timerHandle = BaseWindow.TIMEOUT_HANDLES++;
+			timers.set(timerHandle, scheduler.setTimeout(() => {
+				timers.delete(timerHandle);
+				handler.apply(targetWindow, args);
+			}, timeout));
+
+			return timerHandle;
+		};
+
+		targetWindow.setInterval = function (this: unknown, handler: TimerHandler, timeout = 0, ...args: unknown[]): number {
+			if (typeof handler === 'string') {
+				return originalSetInterval.apply(this, [handler, timeout, ...args]);
+			}
+
+			const timerHandle = BaseWindow.TIMEOUT_HANDLES++;
+			timers.set(timerHandle, scheduler.setInterval(() => handler.apply(targetWindow, args), timeout));
+
+			return timerHandle;
+		};
+
+		targetWindow.clearTimeout = function (this: unknown, timeoutHandle: number | undefined): void {
+			if (!clearTimer(timeoutHandle)) {
 				originalClearTimeout.apply(this, [timeoutHandle]);
+			}
+		};
+
+		targetWindow.clearInterval = function (this: unknown, intervalHandle: number | undefined): void {
+			if (!clearTimer(intervalHandle)) {
+				originalClearInterval.apply(this, [intervalHandle]);
 			}
 		};
 	}
