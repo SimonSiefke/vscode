@@ -449,6 +449,7 @@ class TerminalTabsRenderer implements IListRenderer<ITerminalInstance, ITerminal
 	disposeElement(instance: ITerminalInstance, index: number, templateData: ITerminalTabEntryTemplate): void {
 		templateData.elementDisposables.clear();
 		templateData.actionBar.clear();
+		templateData.label.clear();
 	}
 
 	disposeTemplate(templateData: ITerminalTabEntryTemplate): void {

@@ -23,6 +23,7 @@ import { IContextMenuMenuDelegate, IContextMenuService } from '../../../../../pl
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { IShellLaunchConfig } from '../../../../../platform/terminal/common/terminal.js';
 import { TestColorTheme } from '../../../../../platform/theme/test/common/testThemeService.js';
+import { IDecorationsService, IResourceDecorationChangeEvent } from '../../../../services/decorations/common/decorations.js';
 import { ResourceLabels } from '../../../../browser/labels.js';
 import { TestTerminalGroupService, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { ITerminalChatService, ITerminalConfigurationService, ITerminalEditingService, ITerminalGroup, ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../browser/terminal.js';
@@ -161,6 +162,28 @@ suite('TerminalTabbedView', () => {
 		view.layout(500, 200);
 		return { view, container, groupService, list, hiddenTerminals, registeredTerminal };
 	}
+
+	test('released tab rows stop querying decorations for their terminal', () => {
+		const changed = store.add(new Emitter<IResourceDecorationChangeEvent>());
+		const queried: string[] = [];
+		const { groupService, list } = createTabbedView(instantiationService => {
+			instantiationService.stub(IDecorationsService, 'onDidChangeDecorations', changed.event);
+			instantiationService.stub(IDecorationsService, 'getDecoration', (uri: URI) => {
+				queried.push(uri.toString());
+				return undefined;
+			});
+		});
+		const [closed, open] = [createTab(1), createTab(2)];
+		groupService.instances = [closed, open];
+		list.refresh();
+		assert.ok(queried.includes(closed.resource.toString()));
+
+		groupService.instances = [open];
+		list.refresh();
+		queried.length = 0;
+		changed.fire({ affectsResource: () => true });
+		assert.deepStrictEqual(queried, [open.resource.toString()]);
+	});
 
 	(isLinux ? test : test.skip)('routes a middle press on an inactive split background to the clicked terminal', () => {
 		const { container, groupService } = createTabbedView();
