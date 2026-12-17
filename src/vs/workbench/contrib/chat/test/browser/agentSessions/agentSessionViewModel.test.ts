@@ -8,6 +8,7 @@ import { DeferredPromise, timeout } from '../../../../../../base/common/async.js
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { MarkdownString } from '../../../../../../base/common/htmlContent.js';
 import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { ResourceMap, ResourceSet } from '../../../../../../base/common/map.js';
 import { extUriBiasedIgnorePathCase, isEqual } from '../../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { URI } from '../../../../../../base/common/uri.js';
@@ -2253,6 +2254,72 @@ suite('AgentSessions', () => {
 				await viewModel.resolve(undefined);
 
 				assert.strictEqual(viewModel.sessions[0].isArchived(), false);
+			});
+		});
+
+		test('should keep local state while a provider is unavailable or fails', async () => {
+			return runWithFakedTimers({}, async () => {
+				const item = makeSimpleSessionItem('session-1');
+				const controller = new StaticChatSessionItemController([item]);
+				const registration = mockChatSessionsService.registerChatSessionItemController(chatSessionTestType, controller);
+				viewModel = disposables.add(instantiationService.createInstance(AgentSessionsModel));
+				await viewModel.resolve(chatSessionTestType);
+				viewModel.sessions[0].setPinned(true);
+
+				// A gated provider is not enumerated at all.
+				registration.dispose();
+				await viewModel.resolve(chatSessionTestType);
+				disposables.add(mockChatSessionsService.registerChatSessionItemController(chatSessionTestType, controller));
+				await viewModel.resolve(chatSessionTestType);
+				const afterUnavailable = viewModel.sessions.map(session => session.isPinned());
+
+				// A failed refresh reports an error and leaves the controller without items.
+				const refreshChatSessionItems = mockChatSessionsService.refreshChatSessionItems;
+				mockChatSessionsService.refreshChatSessionItems = async (_providers, _token, onError) => {
+					controller.setItems([]);
+					onError?.(new Error('offline'));
+				};
+				await viewModel.resolve(chatSessionTestType);
+				mockChatSessionsService.refreshChatSessionItems = refreshChatSessionItems;
+				controller.setItems([item]);
+				await viewModel.resolve(chatSessionTestType);
+
+				assert.deepStrictEqual({ afterUnavailable, afterError: viewModel.sessions.map(session => session.isPinned()) }, { afterUnavailable: [true], afterError: [true] });
+			});
+		});
+
+		test('should release observed child sessions when they are removed', async () => {
+			return runWithFakedTimers({}, async () => {
+				const child = makeSimpleSessionItem('child-1');
+				const parent = makeSimpleSessionItem('parent-1', { children: [child] });
+				const controller = new StaticChatSessionItemController([parent]);
+				disposables.add(mockChatSessionsService.registerChatSessionItemController(chatSessionTestType, controller));
+				viewModel = disposables.add(instantiationService.createInstance(AgentSessionsModel));
+				const observedResources = () => {
+					// Read the model's per-resource caches without widening production visibility.
+					const model = viewModel as object as { readonly _sessionObservables: ResourceMap<unknown>; readonly _resolvedResources: ResourceSet };
+					return { observables: [...model._sessionObservables.keys()].map(String), resolved: [...model._resolvedResources].map(String) };
+				};
+				await viewModel.resolve(chatSessionTestType);
+				viewModel.observeSession(child.resource);
+				const whileObserved = observedResources();
+
+				controller.setItems([{ ...parent, children: [] }]);
+				await viewModel.resolve(chatSessionTestType);
+				const afterChildRemoved = observedResources();
+
+				controller.setItems([parent]);
+				await viewModel.resolve(chatSessionTestType);
+				viewModel.observeSession(child.resource);
+				controller.setItems([]);
+				await viewModel.resolve(chatSessionTestType);
+
+				const empty = { observables: [], resolved: [] };
+				assert.deepStrictEqual({ whileObserved, afterChildRemoved, afterParentRemoved: observedResources() }, {
+					whileObserved: { observables: [child.resource.toString()], resolved: [child.resource.toString()] },
+					afterChildRemoved: empty,
+					afterParentRemoved: empty,
+				});
 			});
 		});
 

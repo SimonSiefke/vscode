@@ -747,7 +747,14 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 		return resolution.errors;
 	}
 
-	private async doResolveProvider(provider: string, options: { refreshReason: AgentSessionRefreshReason | undefined; resolveItems: boolean }, token: CancellationToken, onError: (error: unknown) => void): Promise<void> {
+	private async doResolveProvider(provider: string, options: { refreshReason: AgentSessionRefreshReason | undefined; resolveItems: boolean }, token: CancellationToken, reportError: (error: unknown) => void): Promise<void> {
+		// Only a complete enumeration proves that a session was deleted.
+		let enumerationFailed = false;
+		const onError = (error: unknown) => {
+			enumerationFailed = true;
+			reportError(error);
+		};
+
 		if (options.refreshReason !== undefined) {
 			await this.chatSessionsService.refreshChatSessionItems([provider], token, onError, options.refreshReason);
 			this.resolveObservedSessionItems(provider);
@@ -760,10 +767,12 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 
 		// Phase 1: Fetch new items for this provider (async, may interleave with other providers)
 		const sessions = new ResourceMap<IInternalAgentSession>();
+		const enumeratedTypes = new Set<string>();
 		for await (const { chatSessionType, items: providerSessions } of this.chatSessionsService.getChatSessionItems([provider], token, onError)) {
 			if (token.isCancellationRequested) {
 				return;
 			}
+			enumeratedTypes.add(chatSessionType);
 
 			for (const session of providerSessions) {
 				let icon: ThemeIcon;
@@ -834,10 +843,23 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 		// Phase 2: Atomically update sessions (sync - reads latest this._sessions
 		// so concurrent updateItems calls for other providers don't lose data)
 
+		// Gated or failing providers emit nothing, so keep their sessions' state.
 		const removedResources: URI[] = [];
-		for (const [resource, session] of this._sessions) {
-			if (session.providerType === provider && !sessions.has(resource)) {
-				removedResources.push(resource);
+		if (!enumerationFailed) {
+			const currentResources = new ResourceSet();
+			for (const session of sessions.values()) {
+				collectSessionResources(session, currentResources);
+			}
+			const previousResources = new ResourceSet();
+			for (const session of this._sessions.values()) {
+				if (session.providerType === provider && enumeratedTypes.has(session.providerType)) {
+					collectSessionResources(session, previousResources);
+				}
+			}
+			for (const resource of previousResources) {
+				if (!currentResources.has(resource)) {
+					removedResources.push(resource);
+				}
 			}
 		}
 		const replacementsByLegacyResource = new Map<string, IInternalAgentSession>();
@@ -1440,3 +1462,10 @@ export class AgentSessionsCache {
 }
 
 //#endregion
+
+function collectSessionResources(session: IInternalAgentSession, resources: ResourceSet): void {
+	resources.add(session.resource);
+	for (const child of session.children ?? []) {
+		collectSessionResources(child, resources);
+	}
+}
