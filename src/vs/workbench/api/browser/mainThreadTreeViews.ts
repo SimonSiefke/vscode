@@ -29,7 +29,6 @@ export class MainThreadTreeViews extends Disposable implements MainThreadTreeVie
 
 	private readonly _proxy: ExtHostTreeViewsShape;
 	private readonly _dataProviders: DisposableMap<string, { dataProvider: TreeViewDataProvider; dispose: () => void }> = this._register(new DisposableMap<string, { dataProvider: TreeViewDataProvider; dispose: () => void }>());
-	private readonly _dndControllers = new Map<string, TreeViewDragAndDropController>();
 	private readonly _dropFileCache = this._register(new DataTransferFileCache());
 	private readonly _dropRequests = new Map<number, string>();
 
@@ -62,9 +61,6 @@ export class MainThreadTreeViews extends Disposable implements MainThreadTreeVie
 				viewer.canSelectMany = options.canSelectMany;
 				viewer.manuallyManageCheckboxes = options.manuallyManageCheckboxes;
 				viewer.dragAndDropController = dndController;
-				if (dndController) {
-					this._dndControllers.set(treeViewId, dndController);
-				}
 				viewer.dataProvider = dataProvider;
 				this.registerListeners(treeViewId, viewer, disposables);
 				this._proxy.$setVisible(treeViewId, viewer.visible);
@@ -141,7 +137,6 @@ export class MainThreadTreeViews extends Disposable implements MainThreadTreeVie
 			viewer.dataProvider = undefined;
 		}
 
-		this._dndControllers.delete(treeViewId);
 		this._dataProviders.deleteAndDispose(treeViewId);
 	}
 
@@ -227,7 +222,6 @@ export class MainThreadTreeViews extends Disposable implements MainThreadTreeVie
 		}
 		this._dataProviders.dispose();
 
-		this._dndControllers.clear();
 		this._dropRequests.clear();
 
 		super.dispose();

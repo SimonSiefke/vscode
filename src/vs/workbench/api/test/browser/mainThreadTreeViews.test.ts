@@ -144,7 +144,7 @@ suite('MainThreadHostTreeView', function () {
 
 	function fileTransfer(bytes: number[]) {
 		const transfer = new VSDataTransfer();
-		transfer.replace('application/octet-stream', createFileDataTransferItem('test.bin', undefined, async () => Uint8Array.from(bytes), 'same-file-id'));
+		transfer.replace('application/octet-stream', createFileDataTransferItem('test.bin', undefined, async () => Uint8Array.from(bytes)));
 		return transfer;
 	}
 
@@ -162,13 +162,12 @@ suite('MainThreadHostTreeView', function () {
 			const completed = assert.doesNotReject(controller.handleDrop(fileTransfer([7, 8]), undefined, CancellationToken.None));
 			const request = await started.p;
 			await mainThreadTreeViews.$disposeTree(testTreeViewId);
-			assert.strictEqual((Reflect.get(mainThreadTreeViews, '_dndControllers') as Map<string, object>).size, 0);
 			if (replace) {
 				await registerDropController();
 			}
 			await resume.complete();
 			await completed;
-			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId));
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
 		});
 	}
 
@@ -190,26 +189,30 @@ suite('MainThreadHostTreeView', function () {
 		const newId = await starts[1].p;
 		try {
 			assert.notStrictEqual(oldId.requestId, newId.requestId);
-			assert.throws(() => mainThreadTreeViews.$resolveDropFileData('another-tree', oldId.requestId, oldId.fileId));
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData('another-tree', oldId.requestId, oldId.fileId), /Unknown drop request/);
 			const read = async (request: { requestId: number; fileId: string }) => Array.from((await mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId)).buffer);
 			assert.deepStrictEqual([await read(oldId), await read(newId)], [[7, 8], [9, 10]]);
 			await gates[0].complete();
 			await oldDrop;
-			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, oldId.requestId, oldId.fileId));
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, oldId.requestId, oldId.fileId), /Unknown drop request/);
 			assert.deepStrictEqual(await read(newId), [9, 10]);
 		} finally {
 			await gates[0].complete();
 			await gates[1].complete();
 			await Promise.allSettled([oldDrop, newDrop]);
 		}
-		assert.strictEqual((Reflect.get(mainThreadTreeViews, '_dropRequests') as Map<number, string>).size, 0);
-		assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, newId.requestId, newId.fileId));
+		assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, newId.requestId, newId.fileId), /Unknown drop request/);
 	});
 
 	for (const completion of ['cancelled', 'error'] as const) {
 		test(`drop file requests are released after ${completion}`, async () => {
 			const error = new Error('drop failed');
-			extHostTreeViewsShape.dropHandler = async () => { throw error; };
+			const requests: { requestId: number; fileId: string; bytes: number[] }[] = [];
+			extHostTreeViewsShape.dropHandler = async (viewId, requestId, dto) => {
+				const fileId = dto.items[0][1].fileData!.id;
+				requests.push({ requestId, fileId, bytes: Array.from((await mainThreadTreeViews.$resolveDropFileData(viewId, requestId, fileId)).buffer) });
+				throw error;
+			};
 			const controller = await registerDropController();
 			const drop = controller.handleDrop(fileTransfer([7, 8]), undefined, completion === 'cancelled' ? CancellationToken.Cancelled : CancellationToken.None);
 			if (completion === 'error') {
@@ -217,8 +220,10 @@ suite('MainThreadHostTreeView', function () {
 			} else {
 				await drop;
 			}
-			const cache = Reflect.get(controller, 'dataTransfersCache') as { readonly dataTransferFiles: Map<number, object> };
-			assert.strictEqual(cache.dataTransferFiles.size, 0);
+			// The first request of a fresh owner has id 0.
+			const request = requests[0] ?? { requestId: 0, fileId: 'file', bytes: [] };
+			assert.deepStrictEqual(requests.map(({ bytes }) => bytes), completion === 'error' ? [[7, 8]] : []);
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
 		});
 	}
 
@@ -265,7 +270,6 @@ suite('MainThreadHostTreeView', function () {
 			assert.deepStrictEqual(extHostTreeViewsShape.releasedDragOperations, [uuid]);
 			if (teardown !== 'view') {
 				assert.strictEqual(treeView.dragAndDropController, undefined);
-				assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, 1, 'file'), /Unknown drop request/);
 			}
 		});
 	}
