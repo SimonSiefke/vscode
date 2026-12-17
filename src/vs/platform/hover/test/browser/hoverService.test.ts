@@ -1196,6 +1196,18 @@ suite('HoverService', () => {
 			assert.deepStrictEqual({ blocked, calls }, { blocked: [], calls: ['show'] });
 		}));
 
+		test('does not show a hover requested by show() after it is hidden or disposed', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const shown: string[] = [];
+			const delegate = store.add(instantiationService.createInstance(WorkbenchHoverDelegate, 'element', undefined, {}));
+			for (const [label, cancel] of [['hidden', 'hide'], ['disposed', 'dispose']] as const) {
+				const hover = store.add(hoverService.setupManagedHover(delegate, createTarget(), label, { onDidShow: () => shown.push(label) }));
+				hover.show();
+				hover[cancel]();
+			}
+			await timeout(0);
+			assert.deepStrictEqual({ shown, hovers: fixture.querySelectorAll('.monaco-hover').length }, { shown: [], hovers: 0 });
+		}));
+
 		test('should use native title attribute when showNativeHover is true', () => {
 			const target = createTarget();
 			const hover = hoverService.setupManagedHover(

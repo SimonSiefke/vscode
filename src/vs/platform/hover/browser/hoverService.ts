@@ -624,10 +624,8 @@ export class HoverService extends Disposable implements IHoverService {
 			if (hadHover) {
 				hoverDelegate.onDidHideHover?.();
 			}
-			if (showTimer) {
-				showTimer?.dispose();
-				showTimer = undefined;
-			}
+			showTimer?.dispose();
+			showTimer = undefined;
 		};
 
 		const triggerShowHover = (delay: number, focus?: boolean, target?: IHoverDelegateTarget, trapFocus?: boolean) => {
@@ -731,7 +729,6 @@ export class HoverService extends Disposable implements IHoverService {
 
 		const hover: IManagedHover = {
 			show: focus => {
-				showTimer?.dispose();
 				hideHover(true, true); // terminate an ongoing mouse over preparation and recreate the hover with the requested focus
 				showTimer = triggerShowHover(0, focus, undefined, focus); // show hover immediately
 			},
@@ -746,7 +743,6 @@ export class HoverService extends Disposable implements IHoverService {
 				await hoverWidget?.update(content, undefined, options);
 			},
 			dispose: () => {
-				showTimer?.dispose();
 				this._managedHovers.delete(targetElement);
 				store.dispose();
 				hideHover(true, true);

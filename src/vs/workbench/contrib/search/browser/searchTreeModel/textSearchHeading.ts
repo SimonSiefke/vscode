@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Emitter, Event } from '../../../../../base/common/event.js';
-import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../../../base/common/map.js';
 import { TernarySearchTree } from '../../../../../base/common/ternarySearchTree.js';
 import { URI } from '../../../../../base/common/uri.js';
@@ -342,18 +342,13 @@ export class PlainTextSearchHeadingImpl extends TextSearchHeadingImpl<ITextQuery
 
 	private _createBaseFolderMatch(resource: URI | null, id: string, index: number, query: ITextQuery): ISearchTreeFolderMatch {
 		let folderMatch: ISearchTreeFolderMatch;
-		const store = new DisposableStore();
 		if (resource) {
-			folderMatch = store.add(this.createWorkspaceRootWithResourceImpl(resource, id, index, query));
+			folderMatch = this.createWorkspaceRootWithResourceImpl(resource, id, index, query);
 		} else {
-			folderMatch = store.add(this.createNoRootWorkspaceImpl(id, index, query));
+			folderMatch = this.createNoRootWorkspaceImpl(id, index, query);
 		}
-		store.add(folderMatch.onChange((event) => this._onChange.fire(event)));
-		store.add(Event.once(folderMatch.onDispose)(() => {
-			this._store.delete(store);
-			store.dispose();
-		}));
-		this._store.add(store);
+		const disposable = folderMatch.onChange((event) => this._onChange.fire(event));
+		Event.once(folderMatch.onDispose)(() => disposable.dispose());
 		return folderMatch;
 	}
 

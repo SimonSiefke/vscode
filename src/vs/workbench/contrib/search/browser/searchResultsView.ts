@@ -483,7 +483,8 @@ export class MatchRenderer extends Disposable implements ICompressibleTreeRender
 	}
 
 	disposeElement(element: ITreeNode<ISearchTreeMatch, void>, index: number, templateData: IMatchTemplate, details?: ITreeElementRenderDetails): void {
-		templateData.disposables.clear();
+		// Cached rows keep their template resources; release only the match.
+		templateData.actions.context = undefined;
 	}
 
 	disposeTemplate(templateData: IMatchTemplate): void {

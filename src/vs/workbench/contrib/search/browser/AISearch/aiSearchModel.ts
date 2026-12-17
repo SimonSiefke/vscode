@@ -318,6 +318,7 @@ export class AIFolderMatchWorkspaceRootImpl extends Disposable implements ISearc
 	}
 
 	override dispose(): void {
+		this.disposeMatches();
 		this._onDispose.fire();
 		super.dispose();
 	}
