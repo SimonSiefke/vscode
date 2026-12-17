@@ -148,6 +148,12 @@ suite('MainThreadHostTreeView', function () {
 		return transfer;
 	}
 
+	function cachedDropRequestCount() {
+		// Read the owner's drop file cache without changing production visibility.
+		const owner = mainThreadTreeViews as object as { readonly _dropFileCache: { readonly dataTransferFiles: ReadonlyMap<number, object> } };
+		return owner._dropFileCache.dataTransferFiles.size;
+	}
+
 	for (const replace of [false, true]) {
 		test(`pending drop can perform its first file read after tree disposal (replacement: ${replace})`, async () => {
 			const started = new DeferredPromise<{ requestId: number; fileId: string }>();
@@ -162,14 +168,34 @@ suite('MainThreadHostTreeView', function () {
 			const completed = assert.doesNotReject(controller.handleDrop(fileTransfer([7, 8]), undefined, CancellationToken.None));
 			const request = await started.p;
 			await mainThreadTreeViews.$disposeTree(testTreeViewId);
+			assert.strictEqual(cachedDropRequestCount(), 1);
 			if (replace) {
 				await registerDropController();
 			}
 			await resume.complete();
 			await completed;
 			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
+			assert.strictEqual(cachedDropRequestCount(), 0);
 		});
 	}
+
+	test('disposing the owner releases pending drop files', async () => {
+		const started = new DeferredPromise<{ requestId: number; fileId: string }>();
+		const resume = new DeferredPromise<void>();
+		extHostTreeViewsShape.dropHandler = async (_viewId, requestId, dto) => {
+			await started.complete({ requestId, fileId: dto.items[0][1].fileData!.id });
+			await resume.p;
+		};
+		const controller = await registerDropController();
+		const drop = controller.handleDrop(fileTransfer([7, 8]), undefined, CancellationToken.None);
+		const request = await started.p;
+		assert.strictEqual(cachedDropRequestCount(), 1);
+		mainThreadTreeViews.dispose();
+		assert.strictEqual(cachedDropRequestCount(), 0);
+		assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
+		await resume.complete();
+		await drop;
+	});
 
 	test('overlapping drop generations keep independent files and release each request on settlement', async () => {
 		const starts = [new DeferredPromise<{ requestId: number; fileId: string }>(), new DeferredPromise<{ requestId: number; fileId: string }>()];
@@ -202,6 +228,7 @@ suite('MainThreadHostTreeView', function () {
 			await Promise.allSettled([oldDrop, newDrop]);
 		}
 		assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, newId.requestId, newId.fileId), /Unknown drop request/);
+		assert.strictEqual(cachedDropRequestCount(), 0);
 	});
 
 	for (const completion of ['cancelled', 'error'] as const) {
@@ -224,6 +251,7 @@ suite('MainThreadHostTreeView', function () {
 			const request = requests[0] ?? { requestId: 0, fileId: 'file', bytes: [] };
 			assert.deepStrictEqual(requests.map(({ bytes }) => bytes), completion === 'error' ? [[7, 8]] : []);
 			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
+			assert.strictEqual(cachedDropRequestCount(), 0);
 		});
 	}
 
