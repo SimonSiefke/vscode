@@ -747,14 +747,7 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 		return resolution.errors;
 	}
 
-	private async doResolveProvider(provider: string, options: { refreshReason: AgentSessionRefreshReason | undefined; resolveItems: boolean }, token: CancellationToken, reportError: (error: unknown) => void): Promise<void> {
-		// Only a complete enumeration proves that a session was deleted.
-		let enumerationFailed = false;
-		const onError = (error: unknown) => {
-			enumerationFailed = true;
-			reportError(error);
-		};
-
+	private async doResolveProvider(provider: string, options: { refreshReason: AgentSessionRefreshReason | undefined; resolveItems: boolean }, token: CancellationToken, onError: (error: unknown) => void): Promise<void> {
 		if (options.refreshReason !== undefined) {
 			await this.chatSessionsService.refreshChatSessionItems([provider], token, onError, options.refreshReason);
 			this.resolveObservedSessionItems(provider);
@@ -767,12 +760,10 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 
 		// Phase 1: Fetch new items for this provider (async, may interleave with other providers)
 		const sessions = new ResourceMap<IInternalAgentSession>();
-		const enumeratedTypes = new Set<string>();
 		for await (const { chatSessionType, items: providerSessions } of this.chatSessionsService.getChatSessionItems([provider], token, onError)) {
 			if (token.isCancellationRequested) {
 				return;
 			}
-			enumeratedTypes.add(chatSessionType);
 
 			for (const session of providerSessions) {
 				let icon: ThemeIcon;
@@ -843,31 +834,22 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 		// Phase 2: Atomically update sessions (sync - reads latest this._sessions
 		// so concurrent updateItems calls for other providers don't lose data)
 
-		// Gated or failing providers emit nothing, so keep their sessions' state.
-		const removedResources: URI[] = [];
-		if (!enumerationFailed) {
-			const currentResources = new ResourceSet();
-			for (const session of sessions.values()) {
-				collectSessionResources(session, currentResources);
-			}
-			const previousResources = new ResourceSet();
-			for (const session of this._sessions.values()) {
-				if (session.providerType === provider && enumeratedTypes.has(session.providerType)) {
-					collectSessionResources(session, previousResources);
-				}
-			}
-			for (const resource of previousResources) {
-				if (!currentResources.has(resource)) {
-					removedResources.push(resource);
-				}
+		// Sessions this provider no longer lists, children included. Their
+		// observable and resolve-guard caches are rebuilt on demand, so they are
+		// released. Local state (pins, archive and read overrides) is kept: an
+		// empty or narrowed listing does not prove that a session was deleted.
+		const currentResources = new ResourceSet();
+		for (const session of sessions.values()) {
+			collectSessionResources(session, currentResources);
+		}
+		const unlistedResources = new ResourceSet();
+		for (const session of this._sessions.values()) {
+			if (session.providerType === provider) {
+				collectSessionResources(session, unlistedResources);
 			}
 		}
-		const replacementsByLegacyResource = new Map<string, IInternalAgentSession>();
-		for (const session of sessions.values()) {
-			const previous = this.chatSessionsService.getPreviousChatSessionResource?.(session.resource) ?? session.legacyResource;
-			if (previous) {
-				replacementsByLegacyResource.set(previous.toString(), session);
-			}
+		for (const resource of currentResources) {
+			unlistedResources.delete(resource);
 		}
 
 		// Providers that register their session items dynamically (notably the
@@ -922,14 +904,9 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 			this._onDidChangeSessionArchivedState.fire(session);
 		}
 
-		for (const removedResource of removedResources) {
-			const replacement = replacementsByLegacyResource.get(removedResource.toString());
-			if (replacement) {
-				this.resolveStateEntry(replacement);
-			}
-			this.sessionStates.delete(removedResource);
-			this._sessionObservables.delete(removedResource);
-			this._resolvedResources.delete(removedResource);
+		for (const resource of unlistedResources) {
+			this._sessionObservables.delete(resource);
+			this._resolvedResources.delete(resource);
 		}
 
 		this._onDidChangeSessions.fire();
