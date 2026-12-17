@@ -616,6 +616,9 @@ export class HoverService extends Disposable implements IHoverService {
 			if (disposeWidget) {
 				hoverWidget?.dispose();
 				hoverWidget = undefined;
+				// A pending show() would recreate the widget that was just disposed.
+				showTimer?.dispose();
+				showTimer = undefined;
 			}
 			if (disposePreparation) {
 				hoverPreparation?.dispose();
@@ -624,8 +627,6 @@ export class HoverService extends Disposable implements IHoverService {
 			if (hadHover) {
 				hoverDelegate.onDidHideHover?.();
 			}
-			showTimer?.dispose();
-			showTimer = undefined;
 		};
 
 		const triggerShowHover = (delay: number, focus?: boolean, target?: IHoverDelegateTarget, trapFocus?: boolean) => {
