@@ -20,6 +20,7 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../../platf
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ITextFileService } from '../../../textfile/common/textfiles.js';
 import { ITextModelService } from '../../../../../editor/common/services/resolverService.js';
+import { IModelService } from '../../../../../editor/common/services/model.js';
 import { TextModelResolverService } from '../../../textmodelResolver/common/textModelResolverService.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
@@ -361,6 +362,22 @@ suite('ConfigurationEditing', () => {
 		const contents = await fileService.readFile(userDataProfileService.currentProfile.settingsResource);
 		const parsed = json.parse(contents.value.toString());
 		assert.strictEqual(parsed['configurationEditing.service.testSetting'], 'value');
+	});
+
+	test('write one setting - does not create a text model', async () => {
+		await fileService.writeFile(userDataProfileService.currentProfile.settingsResource, VSBuffer.fromString('{\r\n\t"my.super.setting": "my.super.value"\r\n}'));
+		const createdModels: string[] = [];
+		disposables.add(instantiationService.get(IModelService).onModelAdded(model => createdModels.push(model.uri.toString())));
+		await testObject.writeConfiguration(EditableConfigurationTarget.USER_LOCAL, { key: 'configurationEditing.service.testSetting', value: 'value' });
+
+		const contents = await fileService.readFile(userDataProfileService.currentProfile.settingsResource);
+		assert.deepStrictEqual({
+			contents: contents.value.toString(),
+			createdModels,
+		}, {
+			contents: '{\r\n\t"my.super.setting": "my.super.value",\r\n\t"configurationEditing.service.testSetting": "value"\r\n}',
+			createdModels: [],
+		});
 	});
 
 	test('write one setting - existing file', async () => {
