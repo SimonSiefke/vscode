@@ -6,7 +6,7 @@ import assert from 'assert';
 import sinon from 'sinon';
 import { timeout } from '../../../../base/common/async.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
-import { dirname, joinPath } from '../../../../base/common/resources.js';
+import { dirname, isEqual, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { runWithFakedTimers } from '../../../../base/test/common/virtualScheduling/index.js';
@@ -54,7 +54,7 @@ class ExtensionsScannerService extends AbstractExtensionsScannerService implemen
 	}
 
 	/** The results of the built-in extension scans, before they are shared with the callers */
-	readonly defaultSystemExtensionScans: unknown[][] = [];
+	readonly defaultSystemExtensionScans: Awaited<ReturnType<AbstractExtensionsScannerService['doScanDefaultSystemExtensions']>>[] = [];
 
 	protected override async doScanDefaultSystemExtensions(language: string | undefined) {
 		const extensions = await super.doScanDefaultSystemExtensions(language);
@@ -112,7 +112,7 @@ suite('NativeExtensionsScanerService Test', () => {
 		const readFile = sinon.spy(fileService, 'readFile');
 		try {
 			const [first, second] = await Promise.all([testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({})]);
-			const manifestReads = readFile.getCalls().filter(call => call.args[0].toString() === joinPath(extensionLocation, 'package.json').toString()).length;
+			const manifestReads = readFile.getCalls().filter(call => isEqual(call.args[0], joinPath(extensionLocation, 'package.json'))).length;
 			first[0].manifest.version = 'modified';
 			await fileService.writeFile(joinPath(extensionLocation, 'package.json'), VSBuffer.fromString(JSON.stringify(anExtensionManifest({ name: 'name', publisher: 'pub', version: '2.0.0' }))));
 			const later = await testObject.scanSystemExtensions({});
@@ -143,7 +143,7 @@ suite('NativeExtensionsScanerService Test', () => {
 		const readFile = sinon.spy(fileService, 'readFile');
 		try {
 			await Promise.all([testObject.scanSystemExtensions({ language: 'en' }), testObject.scanSystemExtensions({ language: 'de' })]);
-			assert.strictEqual(readFile.getCalls().filter(call => call.args[0].toString() === joinPath(extensionLocation, 'package.json').toString()).length, 2);
+			assert.strictEqual(readFile.getCalls().filter(call => isEqual(call.args[0], joinPath(extensionLocation, 'package.json'))).length, 2);
 		} finally {
 			readFile.restore();
 		}
@@ -153,14 +153,16 @@ suite('NativeExtensionsScanerService Test', () => {
 		await aSystemExtension(anExtensionManifest({ name: 'name', publisher: 'pub' }));
 		const testObject = disposables.add(instantiationService.createInstance(ExtensionsScannerService));
 		const lone = await testObject.scanSystemExtensions({});
-		const [first, second] = await Promise.all([testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({})]);
+		const [first, second, third] = await Promise.all([testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({})]);
 		const [loneScan, sharedScan] = testObject.defaultSystemExtensionScans;
 		assert.deepStrictEqual({
 			scans: testObject.defaultSystemExtensionScans.length,
 			lone: lone[0] === loneScan[0],
 			first: first[0] === sharedScan[0],
 			second: second[0] === sharedScan[0],
-		}, { scans: 2, lone: true, first: false, second: true });
+			third: third[0] === sharedScan[0],
+			separateCopies: first[0] !== second[0] && first[0].manifest !== second[0].manifest,
+		}, { scans: 2, lone: true, first: false, second: false, third: true, separateCopies: true });
 	});
 
 	test('scan system extension', async () => {
@@ -595,8 +597,8 @@ suite('NativeExtensionsScanerService Test', () => {
 			const readFile = sinon.spy(fileService, 'readFile');
 			try {
 				const [first, second] = await Promise.all([testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({})]);
-				const cacheReads = readFile.getCalls().filter(call => call.args[0].toString() === cacheFile.toString()).length;
-				const manifestReads = readFile.getCalls().filter(call => call.args[0].toString() === joinPath(extensionLocation, 'package.json').toString()).length;
+				const cacheReads = readFile.getCalls().filter(call => isEqual(call.args[0], cacheFile)).length;
+				const manifestReads = readFile.getCalls().filter(call => isEqual(call.args[0], joinPath(extensionLocation, 'package.json'))).length;
 				const snapshot = (extension: IScannedExtension) => ({ title: extension.manifest.contributes?.commands?.[0].title, size: extension.metadata?.size });
 				first[0].manifest.contributes!.commands![0].title = 'first';
 				first[0].metadata!.size = 2;

@@ -441,6 +441,10 @@ export abstract class AbstractExtensionsScannerService extends Disposable implem
 
 	private readonly pendingSystemExtensionScans = new Map<string | undefined, { readonly promise: Promise<IRelaxedScannedExtension[]>; consumers: number }>();
 
+	/**
+	 * Concurrent callers share one scan per language. Callers may change the extensions they get,
+	 * so all but the last caller to resume get copies, and a scan without other callers is not copied.
+	 */
 	private async scanDefaultSystemExtensions(language: string | undefined): Promise<IRelaxedScannedExtension[]> {
 		let pending = this.pendingSystemExtensionScans.get(language);
 		if (!pending) {
@@ -449,9 +453,7 @@ export abstract class AbstractExtensionsScannerService extends Disposable implem
 		}
 		pending.consumers++;
 		const extensions = await pending.promise;
-		// The scan is removed from the map before any caller resumes, so no caller joins it anymore.
-		// Callers may change the extensions they get: the last one to resume gets the scanned extensions,
-		// the others get copies, which keeps an unshared scan free of copying.
+		// The scan is removed from the map before any caller resumes, so no caller joins it anymore
 		return --pending.consumers === 0 ? extensions : extensions.map(extension => ({
 			...extension,
 			identifier: { ...extension.identifier },
