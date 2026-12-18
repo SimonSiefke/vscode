@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { ICompressedTreeNode } from '../../../../../base/browser/ui/tree/compressedObjectTreeModel.js';
+import { ICompressibleTreeRenderer } from '../../../../../base/browser/ui/tree/objectTree.js';
 import { ITreeNode, ITreeRenderer } from '../../../../../base/browser/ui/tree/tree.js';
 import { Event } from '../../../../../base/common/event.js';
 import { URI } from '../../../../../base/common/uri.js';
@@ -35,13 +37,13 @@ suite('Search - result renderers', () => {
 			count: () => 1,
 			hasOnlyReadOnlyMatches: () => false,
 			onChange: Event.None,
-			parent: () => ({}) as ISearchTreeFolderMatch,
 		} as Partial<ISearchTreeFileMatch> as ISearchTreeFileMatch;
 	}
 
 	function createFolderMatch(): ISearchTreeFolderMatch {
 		return {
 			resource: null,
+			name: () => 'folder',
 			recursiveMatchCount: () => 1,
 			hasOnlyReadOnlyMatches: () => false,
 			onChange: Event.None,
@@ -52,8 +54,8 @@ suite('Search - result renderers', () => {
 		readonly actions: { context: unknown };
 	}
 
-	/** Renders each element into one recycled row and records what the row's toolbar is given. */
-	function recycle<T>(renderer: ITreeRenderer<T, unknown, IRowTemplate>, elements: readonly T[]) {
+	/** Renders each element into one recycled row, compressed below `compressedParent` if given, and records what the row's toolbar is given. */
+	function recycle<T>(renderer: ITreeRenderer<T, unknown, IRowTemplate> & Partial<ICompressibleTreeRenderer<T, unknown, IRowTemplate>>, elements: readonly T[], compressedParent?: T) {
 		const container = document.createElement('div');
 		const template = renderer.renderTemplate(container);
 		const contexts: unknown[] = [];
@@ -70,9 +72,15 @@ suite('Search - result renderers', () => {
 		});
 		try {
 			for (const element of elements) {
-				const node = { element } as ITreeNode<T, unknown>;
-				renderer.renderElement(node, 0, template, undefined);
-				renderer.disposeElement?.(node, 0, template, undefined);
+				if (compressedParent) {
+					const node = { element: { elements: [compressedParent, element], incompressible: false } } as ITreeNode<ICompressedTreeNode<T>, unknown>;
+					renderer.renderCompressedElements!(node, 0, template, undefined);
+					renderer.disposeCompressedElements!(node, 0, template, undefined);
+				} else {
+					const node = { element } as ITreeNode<T, unknown>;
+					renderer.renderElement(node, 0, template, undefined);
+					renderer.disposeElement?.(node, 0, template, undefined);
+				}
 			}
 			// A recycled row must keep its template, including the toolbar.
 			return { contexts, toolbarAlive: !!container.querySelector('.monaco-toolbar') };
@@ -98,16 +106,18 @@ suite('Search - result renderers', () => {
 		};
 		const [match1, match2] = [createMatch('first'), createMatch('second')];
 		const [file1, file2] = [createFileMatch('a.txt'), createFileMatch('b.txt')];
-		const [folder1, folder2] = [createFolderMatch(), createFolderMatch()];
+		const [folder1, folder2, parentFolder] = [createFolderMatch(), createFolderMatch(), createFolderMatch()];
 
 		assert.deepStrictEqual({
 			match: recycle(renderers.match, [match1, match2]),
 			file: recycle(renderers.file, [file1, file2]),
 			folder: recycle(renderers.folder, [folder1, folder2]),
+			compressedFolder: recycle(renderers.folder, [folder1, folder2], parentFolder),
 		}, {
 			match: { contexts: [{ viewer, element: match1 }, undefined, { viewer, element: match2 }, undefined], toolbarAlive: true },
 			file: { contexts: [{ viewer, element: file1 }, undefined, { viewer, element: file2 }, undefined], toolbarAlive: true },
 			folder: { contexts: [{ viewer, element: folder1 }, undefined, { viewer, element: folder2 }, undefined], toolbarAlive: true },
+			compressedFolder: { contexts: [{ viewer, element: folder1 }, undefined, { viewer, element: folder2 }, undefined], toolbarAlive: true },
 		});
 	});
 });
