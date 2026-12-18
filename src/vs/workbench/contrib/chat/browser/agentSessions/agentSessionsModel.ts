@@ -834,6 +834,24 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 		// Phase 2: Atomically update sessions (sync - reads latest this._sessions
 		// so concurrent updateItems calls for other providers don't lose data)
 
+		// Sessions this provider no longer lists, children included. Their
+		// observable and resolve-guard caches are rebuilt on demand, so they are
+		// released. Local state (pins, archive and read overrides) is kept: an
+		// empty or narrowed listing does not prove that a session was deleted.
+		const currentResources = new ResourceSet();
+		for (const session of sessions.values()) {
+			collectSessionResources(session, currentResources);
+		}
+		const unlistedResources = new ResourceSet();
+		for (const session of this._sessions.values()) {
+			if (session.providerType === provider) {
+				collectSessionResources(session, unlistedResources);
+			}
+		}
+		for (const resource of currentResources) {
+			unlistedResources.delete(resource);
+		}
+
 		// Providers that register their session items dynamically (notably the
 		// agent host, e.g. `agent-host-copilotcli` and remote `remote-<auth>-…`)
 		// are neither built-in nor static contributions, so they are preserved
@@ -885,6 +903,12 @@ export class AgentSessionsModel extends Disposable implements IAgentSessionsMode
 		for (const session of sessionsWithChangedArchivedState) {
 			this._onDidChangeSessionArchivedState.fire(session);
 		}
+
+		for (const resource of unlistedResources) {
+			this._sessionObservables.delete(resource);
+			this._resolvedResources.delete(resource);
+		}
+
 		this._onDidChangeSessions.fire();
 	}
 
@@ -1415,3 +1439,10 @@ export class AgentSessionsCache {
 }
 
 //#endregion
+
+function collectSessionResources(session: IInternalAgentSession, resources: ResourceSet): void {
+	resources.add(session.resource);
+	for (const child of session.children ?? []) {
+		collectSessionResources(child, resources);
+	}
+}
