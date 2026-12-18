@@ -53,6 +53,15 @@ class ExtensionsScannerService extends AbstractExtensionsScannerService implemen
 			userDataProfilesService, extensionsProfileScannerService, fileService, logService, nativeEnvironmentService, productService, uriIdentityService, instantiationService);
 	}
 
+	/** The results of the built-in extension scans, before they are shared with the callers */
+	readonly defaultSystemExtensionScans: unknown[][] = [];
+
+	protected override async doScanDefaultSystemExtensions(language: string | undefined) {
+		const extensions = await super.doScanDefaultSystemExtensions(language);
+		this.defaultSystemExtensionScans.push(extensions);
+		return extensions;
+	}
+
 	protected async getTranslations(language: string): Promise<Translations> {
 		if (translationsError) {
 			throw translationsError;
@@ -138,6 +147,20 @@ suite('NativeExtensionsScanerService Test', () => {
 		} finally {
 			readFile.restore();
 		}
+	});
+
+	test('only system scans with several callers are copied', async () => {
+		await aSystemExtension(anExtensionManifest({ name: 'name', publisher: 'pub' }));
+		const testObject = disposables.add(instantiationService.createInstance(ExtensionsScannerService));
+		const lone = await testObject.scanSystemExtensions({});
+		const [first, second] = await Promise.all([testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({})]);
+		const [loneScan, sharedScan] = testObject.defaultSystemExtensionScans;
+		assert.deepStrictEqual({
+			scans: testObject.defaultSystemExtensionScans.length,
+			lone: lone[0] === loneScan[0],
+			first: first[0] === sharedScan[0],
+			second: second[0] === sharedScan[0],
+		}, { scans: 2, lone: true, first: false, second: true });
 	});
 
 	test('scan system extension', async () => {
@@ -564,7 +587,7 @@ suite('NativeExtensionsScanerService Test', () => {
 		});
 
 		test('concurrent system scans share a cache hit and keep separate results', async () => {
-			await aSystemExtension({ ...anExtensionManifest({ 'name': 'name', 'publisher': 'pub', contributes: { commands: [{ command: 'cmd', title: 'Title' }] } }), __metadata: { size: 1 } });
+			const extensionLocation = await aSystemExtension({ ...anExtensionManifest({ 'name': 'name', 'publisher': 'pub', contributes: { commands: [{ command: 'cmd', title: 'Title' }] } }), __metadata: { size: 1 } });
 			const testObject: IExtensionsScannerService = disposables.add(instantiationService.createInstance(ExtensionsScannerService));
 			await testObject.scanSystemExtensions({});
 			const fileService = instantiationService.get(IFileService);
@@ -573,6 +596,7 @@ suite('NativeExtensionsScanerService Test', () => {
 			try {
 				const [first, second] = await Promise.all([testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({})]);
 				const cacheReads = readFile.getCalls().filter(call => call.args[0].toString() === cacheFile.toString()).length;
+				const manifestReads = readFile.getCalls().filter(call => call.args[0].toString() === joinPath(extensionLocation, 'package.json').toString()).length;
 				const snapshot = (extension: IScannedExtension) => ({ title: extension.manifest.contributes?.commands?.[0].title, size: extension.metadata?.size });
 				first[0].manifest.contributes!.commands![0].title = 'first';
 				first[0].metadata!.size = 2;
@@ -580,8 +604,9 @@ suite('NativeExtensionsScanerService Test', () => {
 				second[0].manifest.contributes!.commands![0].title = 'second';
 				second[0].metadata!.size = 3;
 
-				assert.deepStrictEqual({ cacheReads, secondAfterFirstChanged, first: snapshot(first[0]) }, {
+				assert.deepStrictEqual({ cacheReads, manifestReads, secondAfterFirstChanged, first: snapshot(first[0]) }, {
 					cacheReads: 1,
+					manifestReads: 0,
 					secondAfterFirstChanged: { title: 'Title', size: 1 },
 					first: { title: 'first', size: 2 },
 				});

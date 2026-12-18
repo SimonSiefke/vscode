@@ -461,7 +461,7 @@ export abstract class AbstractExtensionsScannerService extends Disposable implem
 		}));
 	}
 
-	private async doScanDefaultSystemExtensions(language: string | undefined): Promise<IRelaxedScannedExtension[]> {
+	protected async doScanDefaultSystemExtensions(language: string | undefined): Promise<IRelaxedScannedExtension[]> {
 		this.logService.trace('Started scanning system extensions');
 		const extensionsScannerInput = await this.createExtensionScannerInput(this.systemExtensionsLocation, false, ExtensionType.System, language, true, undefined, this.getProductVersion());
 		const extensionsScanner = extensionsScannerInput.devMode ? this.extensionsScanner : this.systemExtensionsCachedScanner;
