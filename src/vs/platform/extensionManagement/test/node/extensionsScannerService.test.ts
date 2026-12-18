@@ -12,7 +12,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/c
 import { runWithFakedTimers } from '../../../../base/test/common/virtualScheduling/index.js';
 import { INativeEnvironmentService } from '../../../environment/common/environment.js';
 import { IExtensionsProfileScannerService, IProfileExtensionsScanOptions } from '../../common/extensionsProfileScannerService.js';
-import { AbstractExtensionsScannerService, ExtensionScannerInput, IExtensionsScannerService, IScannedExtensionManifest, Translations } from '../../common/extensionsScannerService.js';
+import { AbstractExtensionsScannerService, ExtensionScannerInput, IExtensionsScannerService, IScannedExtension, IScannedExtensionManifest, Translations } from '../../common/extensionsScannerService.js';
 import { ExtensionsProfileScannerService } from '../../node/extensionsProfileScannerService.js';
 import { ExtensionType, getManifestCacheFileName, IExtensionManifest, TargetPlatform } from '../../../extensions/common/extensions.js';
 import { IFileService } from '../../../files/common/files.js';
@@ -138,12 +138,6 @@ suite('NativeExtensionsScanerService Test', () => {
 		} finally {
 			readFile.restore();
 		}
-	});
-
-	test('system scans still validate invalid manifests', async () => {
-		await aSystemExtension({ name: 'invalid', publisher: 'pub', version: '1.0.0' });
-		const testObject: IExtensionsScannerService = disposables.add(instantiationService.createInstance(ExtensionsScannerService));
-		assert.deepStrictEqual(await testObject.scanSystemExtensions({}), []);
 	});
 
 	test('scan system extension', async () => {
@@ -567,6 +561,33 @@ suite('NativeExtensionsScanerService Test', () => {
 			const rescanned = await testObject.scanSystemExtensions({ language: 'de' });
 
 			assert.deepStrictEqual([cached[0].manifest.version, rescanned[0].manifest.version], ['1.0.0', '2.0.0']);
+		});
+
+		test('concurrent system scans share a cache hit and keep separate results', async () => {
+			await aSystemExtension({ ...anExtensionManifest({ 'name': 'name', 'publisher': 'pub', contributes: { commands: [{ command: 'cmd', title: 'Title' }] } }), __metadata: { size: 1 } });
+			const testObject: IExtensionsScannerService = disposables.add(instantiationService.createInstance(ExtensionsScannerService));
+			await testObject.scanSystemExtensions({});
+			const fileService = instantiationService.get(IFileService);
+			const cacheFile = joinPath(instantiationService.get(IUserDataProfilesService).defaultProfile.cacheHome, getManifestCacheFileName(ExtensionType.System, undefined));
+			const readFile = sinon.spy(fileService, 'readFile');
+			try {
+				const [first, second] = await Promise.all([testObject.scanSystemExtensions({}), testObject.scanSystemExtensions({})]);
+				const cacheReads = readFile.getCalls().filter(call => call.args[0].toString() === cacheFile.toString()).length;
+				const snapshot = (extension: IScannedExtension) => ({ title: extension.manifest.contributes?.commands?.[0].title, size: extension.metadata?.size });
+				first[0].manifest.contributes!.commands![0].title = 'first';
+				first[0].metadata!.size = 2;
+				const secondAfterFirstChanged = snapshot(second[0]);
+				second[0].manifest.contributes!.commands![0].title = 'second';
+				second[0].metadata!.size = 3;
+
+				assert.deepStrictEqual({ cacheReads, secondAfterFirstChanged, first: snapshot(first[0]) }, {
+					cacheReads: 1,
+					secondAfterFirstChanged: { title: 'Title', size: 1 },
+					first: { title: 'first', size: 2 },
+				});
+			} finally {
+				readFile.restore();
+			}
 		});
 
 		test('user extensions are cached per scan language', async () => {

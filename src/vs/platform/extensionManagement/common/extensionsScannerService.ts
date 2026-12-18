@@ -439,21 +439,26 @@ export abstract class AbstractExtensionsScannerService extends Disposable implem
 		return [...result.values()];
 	}
 
-	private readonly pendingSystemExtensionScans = new Map<string | undefined, Promise<IRelaxedScannedExtension[]>>();
+	private readonly pendingSystemExtensionScans = new Map<string | undefined, { readonly promise: Promise<IRelaxedScannedExtension[]>; consumers: number }>();
 
-	private scanDefaultSystemExtensions(language: string | undefined): Promise<IRelaxedScannedExtension[]> {
+	private async scanDefaultSystemExtensions(language: string | undefined): Promise<IRelaxedScannedExtension[]> {
 		let pending = this.pendingSystemExtensionScans.get(language);
 		if (!pending) {
-			pending = this.doScanDefaultSystemExtensions(language).finally(() => this.pendingSystemExtensionScans.delete(language));
+			pending = { promise: this.doScanDefaultSystemExtensions(language).finally(() => this.pendingSystemExtensionScans.delete(language)), consumers: 0 };
 			this.pendingSystemExtensionScans.set(language, pending);
 		}
-		return pending.then(extensions => extensions.map(extension => ({
+		pending.consumers++;
+		const extensions = await pending.promise;
+		// The scan is removed from the map before any caller resumes, so no caller joins it anymore.
+		// Callers may change the extensions they get: the last one to resume gets the scanned extensions,
+		// the others get copies, which keeps an unshared scan free of copying.
+		return --pending.consumers === 0 ? extensions : extensions.map(extension => ({
 			...extension,
 			identifier: { ...extension.identifier },
 			manifest: objects.deepClone(extension.manifest),
 			metadata: objects.deepClone(extension.metadata),
 			validations: objects.deepClone(extension.validations)
-		})));
+		}));
 	}
 
 	private async doScanDefaultSystemExtensions(language: string | undefined): Promise<IRelaxedScannedExtension[]> {
