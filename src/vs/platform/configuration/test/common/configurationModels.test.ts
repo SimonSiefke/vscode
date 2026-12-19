@@ -1268,6 +1268,17 @@ suite('Configuration', () => {
 		assert.deepStrictEqual(overrideIdentifiers, ['l1', 'l3', 'l4']);
 	});
 
+	test('Test inspect for overrideIdentifiers of overrides for several identifiers', () => {
+		const defaultConfigurationModel = parseConfigurationModel({ '[l1][l2]': { 'a': { 'b': 1 } }, '[l2]': { 'c': 1 }, '[l3][l4]': { 'c': 1 }, '[l5]': { 'a': { 'b': 2 } } });
+		const userConfigurationModel = parseConfigurationModel({ '[l4]': { 'a': { 'd': 1 } } });
+		const testObject: Configuration = new TestConfiguration(defaultConfigurationModel, ConfigurationModel.createEmptyModel(new NullLogService()), userConfigurationModel, ConfigurationModel.createEmptyModel(new NullLogService()));
+
+		assert.deepStrictEqual(testObject.inspect('a', {}, undefined).overrideIdentifiers, ['l1', 'l2', 'l4', 'l5']);
+		assert.deepStrictEqual(testObject.inspect('a.b', {}, undefined).overrideIdentifiers, ['l1', 'l2', 'l5']);
+		assert.deepStrictEqual(testObject.inspect('c', {}, undefined).overrideIdentifiers, ['l2', 'l3', 'l4']);
+		assert.strictEqual(testObject.inspect('e', {}, undefined).overrideIdentifiers, undefined);
+	});
+
 	test('Test update value', () => {
 		const parser = new ConfigurationModelParser('test', new NullLogService());
 		parser.parse(JSON.stringify({ 'a': 1 }));

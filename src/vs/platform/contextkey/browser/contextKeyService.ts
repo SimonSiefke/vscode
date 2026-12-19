@@ -188,28 +188,39 @@ class ConfigAwareContextValuesContainer extends Context {
 		super(id, null);
 
 		this._listener = this._configurationService.onDidChangeConfiguration(event => {
-			if (event.source === ConfigurationTarget.DEFAULT) {
-				// new setting, reset everything
-				const allKeys = Array.from(this._values, ([k]) => k);
-				this._values.clear();
-				emitter.fire(new ArrayContextKeyChangeEvent(allKeys));
-			} else {
-				const changedKeys: string[] = [];
-				for (const configKey of event.affectedKeys) {
-					const contextKey = `config.${configKey}`;
+			const changedKeys: string[] = [];
+			for (const configKey of event.affectedKeys) {
+				const contextKey = `config.${configKey}`;
 
-					const cachedItems = this._values.findSuperstr(contextKey);
-					if (cachedItems !== undefined) {
-						changedKeys.push(...Iterable.map(cachedItems, ([key]) => key));
-						this._values.deleteSuperstr(contextKey);
-					}
-
-					if (this._values.has(contextKey)) {
-						changedKeys.push(contextKey);
-						this._values.delete(contextKey);
-					}
+				const cachedItems = this._values.findSuperstr(contextKey);
+				if (cachedItems !== undefined) {
+					changedKeys.push(...Iterable.map(cachedItems, ([key]) => key));
+					this._values.deleteSuperstr(contextKey);
 				}
 
+				if (this._values.has(contextKey)) {
+					changedKeys.push(contextKey);
+					this._values.delete(contextKey);
+				}
+			}
+
+			if (event.source === ConfigurationTarget.DEFAULT) {
+				// Registering settings also changes the value of the sections that contain them.
+				// Only invalidate those instead of every cached value: a change event for all
+				// keys makes every menu and toolbar re-evaluate its when clauses.
+				const affectedSections: string[] = [];
+				for (const [key] of this._values) {
+					if (event.affectsConfiguration(key.substring(ConfigAwareContextValuesContainer._keyPrefix.length))) {
+						affectedSections.push(key);
+					}
+				}
+				for (const key of affectedSections) {
+					this._values.delete(key);
+					changedKeys.push(key);
+				}
+			}
+
+			if (changedKeys.length > 0) {
 				emitter.fire(new ArrayContextKeyChangeEvent(changedKeys));
 			}
 		});
