@@ -5,6 +5,7 @@
 
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Disposable, DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
+import { transaction } from '../../../../../base/common/observable.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
 import { IWorkbenchContribution } from '../../../../common/contributions.js';
@@ -182,7 +183,8 @@ export class ClientToolSetsContribution extends Disposable implements IWorkbench
 
 		/** Tracks the currently-added member tools so membership can be reconciled on change. */
 		const members = new Map<string, { readonly tool: IToolData; readonly disposable: IDisposable }>();
-		const reconcile = () => {
+		// One transaction for all members: observers of the tool set update once, not once per member
+		const reconcile = () => transaction(tx => {
 			for (const name of spec.members) {
 				const tool = toolsService.getToolByName(name) ?? toolsService.getTool(name);
 				const existing = members.get(name);
@@ -192,10 +194,10 @@ export class ClientToolSetsContribution extends Disposable implements IWorkbench
 				existing?.disposable.dispose();
 				members.delete(name);
 				if (tool) {
-					members.set(name, { tool, disposable: toolSet.addTool(tool) });
+					members.set(name, { tool, disposable: toolSet.addTool(tool, tx) });
 				}
 			}
-		};
+		});
 
 		store.add(toolsService.onDidChangeTools(() => reconcile()));
 		store.add(toDisposable(() => {
