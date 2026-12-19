@@ -347,6 +347,54 @@ suite('MenuWorkbenchToolBar', () => {
 		});
 	});
 
+	test('keeps its rendered items when its menu changes to the same actions', () => {
+		const contextKeyService = new class extends mock<IContextKeyService>() { }();
+		const commandService = new class extends mock<ICommandService>() { }();
+		const commandA = { id: 'a', title: 'A' };
+		const commandB = { id: 'b', title: 'B' };
+		const onDidChangeMenu = disposables.add(new Emitter<IMenuChangeEvent>());
+		const onDidChangeActionViewItems = disposables.add(new Emitter<MenuId>());
+		let commands = [commandA];
+		// Like a menu, which creates its actions afresh each time
+		const menu: IMenu = { onDidChange: onDidChangeMenu.event, dispose() { }, getActions: () => [['navigation', commands.map(command => new MenuItemAction(command, undefined, undefined, undefined, undefined, contextKeyService, commandService))]] };
+		const fireMenuChange = () => onDidChangeMenu.fire({ menu, isStructuralChange: true, isToggleChange: false, isEnablementChange: false });
+		const toolBar = disposables.add(new MenuWorkbenchToolBar($('div'), toolBarMenuId, {
+			actionViewItemProvider: (action, viewItemOptions) => new ActionViewItem(undefined, action, viewItemOptions),
+		},
+			new class extends mock<IMenuService>() {
+				override createMenu(): IMenu { return menu; }
+			}(),
+			contextKeyService,
+			new class extends mock<IContextMenuService>() { }(),
+			new class extends mock<IKeybindingService>() {
+				override lookupKeybinding() { return undefined; }
+			}(),
+			commandService,
+			new TestTelemetryService(),
+			new class extends mock<IActionViewItemService>() {
+				override readonly onDidChange = onDidChangeActionViewItems.event;
+				override lookUp() { return undefined; }
+			}(),
+			new class extends mock<IInstantiationService>() { }(),
+		));
+		let menuItemChanges = 0;
+		disposables.add(toolBar.onDidChangeMenuItems(() => menuItemChanges++));
+		const rendered = toolBar.getItemElement(0);
+		assert.ok(rendered);
+
+		fireMenuChange();
+		assert.strictEqual(toolBar.getItemElement(0), rendered, 'the same actions keep their items');
+		assert.strictEqual(menuItemChanges, 0);
+
+		onDidChangeActionViewItems.fire(toolBarMenuId);
+		assert.notStrictEqual(toolBar.getItemElement(0), rendered, 'new action view items render the items again');
+
+		commands = [commandA, commandB];
+		fireMenuChange();
+		assert.deepStrictEqual(Array.from({ length: toolBar.getItemsLength() }, (_, index) => toolBar.getItemAction(index)?.label), ['A', 'B']);
+		assert.strictEqual(menuItemChanges, 1);
+	});
+
 	test('notifies menu item changes once a deferred update has rendered them', () => runWithFakedTimers({}, async () => {
 		const contextKeyService = new class extends mock<IContextKeyService>() { }();
 		const commandService = new class extends mock<ICommandService>() { }();
