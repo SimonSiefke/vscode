@@ -9,7 +9,7 @@ import { DeferredPromise } from '../../../../base/common/async.js';
 import { URI } from '../../../../base/common/uri.js';
 import { mock } from '../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
-import { IConfigurationService } from '../../../configuration/common/configuration.js';
+import { ConfigurationTarget, IConfigurationService } from '../../../configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../configuration/test/common/testConfigurationService.js';
 import { ContextKeyService, setContext } from '../../browser/contextKeyService.js';
 import { ContextKeyExpr, IContextKeyService } from '../../common/contextkey.js';
@@ -375,5 +375,36 @@ suite('ContextKeyService', () => {
 		// The child's context should no longer be accessible through root
 		assert.strictEqual(root.getContextKeyValue('testKey'), undefined,
 			'Child context should be cleaned up even when parent scoped service was disposed first');
+	});
+
+	test('registering settings only invalidates the configuration context keys they affect', () => {
+		const configurationService = new TestConfigurationService({ editor: { fontSize: 12 }, other: true });
+		const root = testDisposables.add(new ContextKeyService(configurationService));
+		assert.deepStrictEqual(root.getContextKeyValue('config.editor'), { fontSize: 12 });
+		assert.strictEqual(root.getContextKeyValue('config.other'), true);
+		assert.strictEqual(root.getContextKeyValue('config.newSetting'), undefined);
+
+		const changes: string[][] = [];
+		const allKeys = ['config.editor', 'config.other', 'config.newSetting'];
+		testDisposables.add(root.onDidChangeContext(e => changes.push(allKeys.filter(key => e.affectsSome(new Set([key]))))));
+
+		const fireDefaultChange = (keys: string[]) => {
+			configurationService.onDidChangeConfigurationEmitter.fire({
+				source: ConfigurationTarget.DEFAULT,
+				affectedKeys: new Set(keys),
+				change: { keys, overrides: [] },
+				affectsConfiguration: section => keys.some(key => key === section || key.startsWith(`${section}.`)),
+			});
+		};
+
+		configurationService.setUserConfiguration('editor', { fontSize: 12, tabSize: 4 });
+		configurationService.setUserConfiguration('newSetting', 'registered');
+		fireDefaultChange(['editor.tabSize', 'newSetting']);
+		fireDefaultChange(['unrelated.setting']);
+
+		assert.deepStrictEqual(changes, [['config.editor', 'config.newSetting']]);
+		assert.deepStrictEqual(root.getContextKeyValue('config.editor'), { fontSize: 12, tabSize: 4 });
+		assert.strictEqual(root.getContextKeyValue('config.newSetting'), 'registered');
+		assert.strictEqual(root.getContextKeyValue('config.other'), true);
 	});
 });
