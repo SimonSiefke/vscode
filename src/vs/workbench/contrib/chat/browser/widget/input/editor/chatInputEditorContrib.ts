@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { MarkdownString } from '../../../../../../../base/common/htmlContent.js';
-import { Disposable, DisposableStore, MutableDisposable } from '../../../../../../../base/common/lifecycle.js';
+import * as dom from '../../../../../../../base/browser/dom.js';
+import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../../../../base/common/lifecycle.js';
 import { autorun } from '../../../../../../../base/common/observable.js';
 import { InlineCompletionsController } from '../../../../../../../editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.js';
 import { themeColorFromId } from '../../../../../../../base/common/themables.js';
@@ -89,6 +90,8 @@ class InputEditorDecorations extends Disposable {
 
 	private readonly viewModelDisposables = this._register(new MutableDisposable());
 	private readonly inputEditorDisposables = this._register(new MutableDisposable<DisposableStore>());
+	/** The input editor's inline completions, once observed: the controller is created when the window is idle. */
+	private inlineCompletions: InlineCompletionsController | undefined;
 
 	private readonly updateThrottle = this._register(new ThrottledDelayer<void>(InputEditorDecorations.UPDATE_DELAY));
 	private updateCompletion: Promise<void> | undefined;
@@ -170,13 +173,20 @@ class InputEditorDecorations extends Disposable {
 				this.triggerInputEditorDecorationsUpdate();
 			}
 		}));
-		const inlineCompletions = InlineCompletionsController.get(editor);
-		if (inlineCompletions) {
-			store.add(autorun(reader => {
-				inlineCompletions.model.read(reader)?.state.read(reader);
-				this.updateInputPlaceholderDecoration();
-			}));
-		}
+		this.inlineCompletions = undefined;
+		// Getting the controller creates it: wait for the window to be idle, as the editor does for
+		// its Eventually contributions, instead of creating it while the chat view is created.
+		store.add(dom.runWhenWindowIdle(dom.getWindow(editor.getContainerDomNode()), () => {
+			const inlineCompletions = InlineCompletionsController.get(editor);
+			if (inlineCompletions) {
+				this.inlineCompletions = inlineCompletions;
+				store.add(toDisposable(() => this.inlineCompletions = undefined));
+				store.add(autorun(reader => {
+					inlineCompletions.model.read(reader)?.state.read(reader);
+					this.updateInputPlaceholderDecoration();
+				}));
+			}
+		}));
 		store.add(editor.onMouseDown(e => {
 			this.mouseDownReference = undefined;
 
@@ -282,7 +292,7 @@ class InputEditorDecorations extends Disposable {
 		if (!inputValue) {
 			// Ghost text in the empty input takes the placeholder's place on screen, not for screen readers. The class goes on the
 			// editor's container: the editor sets its own element's classes afresh as it gains or loses focus.
-			const ghostText = !!InlineCompletionsController.get(this.widget.inputEditor)?.model.get()?.state.get();
+			const ghostText = !!this.inlineCompletions?.model.get()?.state.get();
 			this.widget.inputEditor.getContainerDomNode().classList.toggle('chat-input-ghost-text', ghostText);
 			// If the editor's placeholder option is set (e.g. dictation shows
 			// "Listening…"), PlaceholderTextContribution renders it already; skip
