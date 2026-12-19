@@ -66,6 +66,10 @@ class Workspace extends BaseWorkspace {
 	initialized: boolean = false;
 }
 
+function compareCodeUnits(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export class WorkspaceService extends Disposable implements IWorkbenchConfigurationService, IWorkbenchWorkspaceContextService {
 
 	public _serviceBrand: undefined;
@@ -1108,38 +1112,40 @@ export class WorkspaceService extends Disposable implements IWorkbenchConfigurat
 	private updateRestrictedSettings(): void {
 		const changed: string[] = [];
 
+		// Sorted only to compute the deltas: compare code units, as comparing with the locale
+		// is much slower and this runs for thousands of settings on each registration.
 		const allProperties = this.configurationRegistry.getConfigurationProperties();
-		const defaultRestrictedSettings: string[] = Object.keys(allProperties).filter(key => allProperties[key].restricted).sort((a, b) => a.localeCompare(b));
-		const defaultDelta = delta(defaultRestrictedSettings, this._restrictedSettings.default, (a, b) => a.localeCompare(b));
+		const defaultRestrictedSettings: string[] = Object.keys(allProperties).filter(key => allProperties[key].restricted).sort(compareCodeUnits);
+		const defaultDelta = delta(defaultRestrictedSettings, this._restrictedSettings.default, compareCodeUnits);
 		changed.push(...defaultDelta.added, ...defaultDelta.removed);
 
-		const application = (this.applicationConfiguration?.getRestrictedSettings() || []).sort((a, b) => a.localeCompare(b));
-		const applicationDelta = delta(application, this._restrictedSettings.application || [], (a, b) => a.localeCompare(b));
+		const application = (this.applicationConfiguration?.getRestrictedSettings() || []).sort(compareCodeUnits);
+		const applicationDelta = delta(application, this._restrictedSettings.application || [], compareCodeUnits);
 		changed.push(...applicationDelta.added, ...applicationDelta.removed);
 
-		const userLocal = this.localUserConfiguration.getRestrictedSettings().sort((a, b) => a.localeCompare(b));
-		const userLocalDelta = delta(userLocal, this._restrictedSettings.userLocal || [], (a, b) => a.localeCompare(b));
+		const userLocal = this.localUserConfiguration.getRestrictedSettings().sort(compareCodeUnits);
+		const userLocalDelta = delta(userLocal, this._restrictedSettings.userLocal || [], compareCodeUnits);
 		changed.push(...userLocalDelta.added, ...userLocalDelta.removed);
 
-		const userRemote = (this.remoteUserConfiguration?.getRestrictedSettings() || []).sort((a, b) => a.localeCompare(b));
-		const userRemoteDelta = delta(userRemote, this._restrictedSettings.userRemote || [], (a, b) => a.localeCompare(b));
+		const userRemote = (this.remoteUserConfiguration?.getRestrictedSettings() || []).sort(compareCodeUnits);
+		const userRemoteDelta = delta(userRemote, this._restrictedSettings.userRemote || [], compareCodeUnits);
 		changed.push(...userRemoteDelta.added, ...userRemoteDelta.removed);
 
 		const workspaceFolderMap = new ResourceMap<ReadonlyArray<string>>();
 		for (const workspaceFolder of this.workspace.folders) {
 			const cachedFolderConfig = this.cachedFolderConfigs.get(workspaceFolder.uri);
-			const folderRestrictedSettings = (cachedFolderConfig?.getRestrictedSettings() || []).sort((a, b) => a.localeCompare(b));
+			const folderRestrictedSettings = (cachedFolderConfig?.getRestrictedSettings() || []).sort(compareCodeUnits);
 			if (folderRestrictedSettings.length) {
 				workspaceFolderMap.set(workspaceFolder.uri, folderRestrictedSettings);
 			}
 			const previous = this._restrictedSettings.workspaceFolder?.get(workspaceFolder.uri) || [];
-			const workspaceFolderDelta = delta(folderRestrictedSettings, previous, (a, b) => a.localeCompare(b));
+			const workspaceFolderDelta = delta(folderRestrictedSettings, previous, compareCodeUnits);
 			changed.push(...workspaceFolderDelta.added, ...workspaceFolderDelta.removed);
 		}
 
-		const workspace = this.getWorkbenchState() === WorkbenchState.WORKSPACE ? this.workspaceConfiguration.getRestrictedSettings().sort((a, b) => a.localeCompare(b))
+		const workspace = this.getWorkbenchState() === WorkbenchState.WORKSPACE ? this.workspaceConfiguration.getRestrictedSettings().sort(compareCodeUnits)
 			: this.workspace.folders[0] ? (workspaceFolderMap.get(this.workspace.folders[0].uri) || []) : [];
-		const workspaceDelta = delta(workspace, this._restrictedSettings.workspace || [], (a, b) => a.localeCompare(b));
+		const workspaceDelta = delta(workspace, this._restrictedSettings.workspace || [], compareCodeUnits);
 		changed.push(...workspaceDelta.added, ...workspaceDelta.removed);
 
 		if (changed.length) {
