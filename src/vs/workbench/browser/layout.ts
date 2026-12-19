@@ -7,7 +7,7 @@ import { Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposa
 import { Event, Emitter } from '../../base/common/event.js';
 import { onUnexpectedError } from '../../base/common/errors.js';
 import { alert } from '../../base/browser/ui/aria/aria.js';
-import { EventType, addDisposableListener, getClientArea, size, IDimension, isAncestorUsingFlowTo, computeScreenAwareSize, getActiveDocument, getWindows, getActiveWindow, isActiveDocument, getWindow, getWindowId, getActiveElement, Dimension, isHTMLElement } from '../../base/browser/dom.js';
+import { EventType, addDisposableListener, getClientArea, size, IDimension, isAncestorUsingFlowTo, computeScreenAwareSize, getActiveDocument, getWindows, getActiveWindow, isActiveDocument, getWindow, getWindowId, getActiveElement, Dimension, isHTMLElement, scheduleAtNextAnimationFrame } from '../../base/browser/dom.js';
 import { onDidChangeFullscreen, isFullscreen, isWCOEnabled } from '../../base/browser/browser.js';
 import { isWindows, isLinux, isMacintosh, isWeb, isIOS } from '../../base/common/platform.js';
 import { EditorInputCapabilities, GroupIdentifier, isResourceEditorInput, IUntypedEditorInput, pathsToEditors } from '../common/editor.js';
@@ -645,10 +645,26 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this._onDidLayoutContainer.fire({ container, dimension });
 	}
 
+	private readonly updateSashEndpointsScheduler = this._register(new MutableDisposable());
+
 	private updateSashEndpoints(): void {
-		if (this.workbenchGrid) {
-			updateSashEndpoints(this.workbenchGrid.element, this.isFloatingPanelsEnabled() && !this.isModernUICompact());
+		if (!this.workbenchGrid) {
+			return;
 		}
+		const update = () => {
+			this.updateSashEndpointsScheduler.clear();
+			if (this.workbenchGrid) {
+				updateSashEndpoints(this.workbenchGrid.element, this.isFloatingPanelsEnabled() && !this.isModernUICompact());
+			}
+		};
+		if (!this.isRestored()) {
+			// Placing the sash endpoints measures the grid, which forces a synchronous layout.
+			// While the workbench restores, it is laid out repeatedly before it is painted:
+			// place them once, before the next frame.
+			this.updateSashEndpointsScheduler.value ??= scheduleAtNextAnimationFrame(mainWindow, update);
+			return;
+		}
+		update();
 	}
 
 	private onFullscreenChanged(windowId: number): void {
