@@ -65,6 +65,7 @@ export class FeedbackInputWidget extends Disposable {
 	readonly domNode: HTMLElement;
 	readonly inputElement: HTMLTextAreaElement;
 	private readonly _measureElement: HTMLElement;
+	private _autoSizeOnShow = false;
 	private readonly _actionsContainer: HTMLElement;
 	private readonly _busyIndicator: HTMLElement;
 	private readonly _actionBar: ActionBar;
@@ -197,6 +198,9 @@ export class FeedbackInputWidget extends Disposable {
 
 	show(): void {
 		this.domNode.style.display = '';
+		if (this._autoSizeOnShow) {
+			this.autoSize();
+		}
 	}
 
 	hide(): void {
@@ -206,6 +210,12 @@ export class FeedbackInputWidget extends Disposable {
 	clearInput(): void {
 		this.inputElement.value = '';
 		this.updateActionEnabled();
+		if (this.domNode.style.display === 'none') {
+			// Measuring a hidden widget forces a layout of the whole window and
+			// yields no sizes: size the input when it is shown again instead.
+			this._autoSizeOnShow = true;
+			return;
+		}
 		this.autoSize();
 	}
 
@@ -272,6 +282,7 @@ export class FeedbackInputWidget extends Disposable {
 	}
 
 	autoSize(): void {
+		this._autoSizeOnShow = false;
 		const text = this.inputElement.value || this.inputElement.placeholder;
 
 		// Measure the text width using the hidden span
