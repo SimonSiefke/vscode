@@ -19,7 +19,7 @@ import { UserSettingsLabelProvider } from '../../../../base/common/keybindingLab
 import { KeybindingParser } from '../../../../base/common/keybindingParser.js';
 import { Keybinding, KeyCodeChord, ResolvedKeybinding, ScanCodeChord } from '../../../../base/common/keybindings.js';
 import { IMMUTABLE_CODE_TO_KEY_CODE, KeyCode, KeyCodeUtils, KeyMod, ScanCode, ScanCodeUtils } from '../../../../base/common/keyCodes.js';
-import { combinedDisposable, Disposable, DisposableStore, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { combinedDisposable, Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import * as objects from '../../../../base/common/objects.js';
 import { isMacintosh, OperatingSystem, OS } from '../../../../base/common/platform.js';
 import { dirname } from '../../../../base/common/resources.js';
@@ -346,8 +346,18 @@ export class WorkbenchKeybindingService extends AbstractKeybindingService {
 		});
 	}
 
+	private readonly kbsJsonSchemaUpdate = this._register(new MutableDisposable());
+
 	private updateKeybindingsJsonSchema() {
-		this.kbsJsonSchema.updateSchema(this._contributions.flatMap(x => x.contribution.getSchemaAdditions()));
+		// Building the schema walks all commands; it is only needed to edit keybindings.json.
+		// Coalesce the updates (several during startup) into one when the window is idle.
+		if (this.kbsJsonSchemaUpdate.value) {
+			return;
+		}
+		this.kbsJsonSchemaUpdate.value = dom.runWhenWindowIdle(mainWindow, () => {
+			this.kbsJsonSchemaUpdate.clear();
+			this.kbsJsonSchema.updateSchema(this._contributions.flatMap(x => x.contribution.getSchemaAdditions()));
+		});
 	}
 
 	private _printKeybinding(keybinding: Keybinding): string {
