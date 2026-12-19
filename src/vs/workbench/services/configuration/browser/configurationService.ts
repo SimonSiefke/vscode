@@ -1464,13 +1464,21 @@ class RegisterConfigurationSchemasContribution extends Disposable implements IWo
 		});
 	}
 
+	/** Plain text of markdown deprecation messages: most render to themselves, so they are seen again on each registration. */
+	private readonly plaintextDeprecationMessages = new Map<string, string>();
+
 	private registerConfigurationSchemas(): void {
 		// Ensure deprecationMessage is plain text for properties where it was derived from
 		// markdownDeprecationMessage, since the JSON editor diagnostics don't support markdown.
 		for (const key of Object.keys(allSettings.properties)) {
 			const prop = allSettings.properties[key];
 			if (prop.markdownDeprecationMessage && prop.deprecationMessage === prop.markdownDeprecationMessage) {
-				prop.deprecationMessage = renderAsPlaintext({ value: fixSettingLinks(prop.markdownDeprecationMessage) });
+				let plaintext = this.plaintextDeprecationMessages.get(prop.markdownDeprecationMessage);
+				if (plaintext === undefined) {
+					plaintext = renderAsPlaintext({ value: fixSettingLinks(prop.markdownDeprecationMessage) });
+					this.plaintextDeprecationMessages.set(prop.markdownDeprecationMessage, plaintext);
+				}
+				prop.deprecationMessage = plaintext;
 			}
 		}
 
