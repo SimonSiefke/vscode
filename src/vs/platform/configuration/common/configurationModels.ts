@@ -969,9 +969,11 @@ export class Configuration {
 			for (const overrideIdentifier of overrideIdentifiersFromKey(key)) {
 				const fromKeys = this._defaultConfiguration.getKeysForOverrideIdentifier(overrideIdentifier);
 				const toKeys = defaults.getKeysForOverrideIdentifier(overrideIdentifier);
+				const fromKeySet = new Set(fromKeys);
+				const toKeySet = new Set(toKeys);
 				const keys = [
-					...toKeys.filter(key => fromKeys.indexOf(key) === -1),
-					...fromKeys.filter(key => toKeys.indexOf(key) === -1),
+					...toKeys.filter(key => !fromKeySet.has(key)),
+					...fromKeys.filter(key => !toKeySet.has(key)),
 					...fromKeys.filter(key => !objects.equals(this._defaultConfiguration.override(overrideIdentifier).getValue(key), defaults.override(overrideIdentifier).getValue(key)))
 				];
 				overrides.push([overrideIdentifier, keys]);
@@ -1431,17 +1433,20 @@ function compare(from: ConfigurationModel | undefined, to: ConfigurationModel | 
 }
 
 function compareConfigurationContents(to: { keys: string[]; contents: IStringDictionary<unknown> } | undefined, from: { keys: string[]; contents: IStringDictionary<unknown> } | undefined) {
+	// Configurations have thousands of keys: look them up in sets instead of scanning arrays.
+	const toKeys = to && from ? new Set(to.keys) : undefined;
+	const fromKeys = to && from ? new Set(from.keys) : undefined;
 	const added = to
-		? from ? to.keys.filter(key => from.keys.indexOf(key) === -1) : [...to.keys]
+		? fromKeys ? to.keys.filter(key => !fromKeys.has(key)) : [...to.keys]
 		: [];
 	const removed = from
-		? to ? from.keys.filter(key => to.keys.indexOf(key) === -1) : [...from.keys]
+		? toKeys ? from.keys.filter(key => !toKeys.has(key)) : [...from.keys]
 		: [];
 	const updated: string[] = [];
 
 	if (to && from) {
 		for (const key of from.keys) {
-			if (to.keys.indexOf(key) !== -1) {
+			if (toKeys!.has(key)) {
 				const value1 = getConfigurationValue(from.contents, key);
 				const value2 = getConfigurationValue(to.contents, key);
 				if (!objects.equals(value1, value2)) {
