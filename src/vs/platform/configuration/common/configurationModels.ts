@@ -861,12 +861,27 @@ export class Configuration {
 		const consolidateConfigurationModel = this.getConsolidatedConfigurationModel(key, overrides, workspace);
 		const folderConfigurationModel = this.getFolderConfigurationModelForResource(overrides.resource, workspace);
 		const memoryConfigurationModel = overrides.resource ? this._memoryConfigurationByResource.get(overrides.resource) || this._memoryConfiguration : this._memoryConfiguration;
-		const overrideIdentifiers = new Set<string>();
+		// The overrides of each identifier, in order of first appearance
+		const overridesByIdentifier = new Map<string, IOverrides[]>();
 		for (const override of consolidateConfigurationModel.overrides) {
 			for (const overrideIdentifier of override.identifiers) {
-				if (consolidateConfigurationModel.getOverrideValue(key, overrideIdentifier) !== undefined) {
-					overrideIdentifiers.add(overrideIdentifier);
+				const overridesOfIdentifier = overridesByIdentifier.get(overrideIdentifier);
+				if (overridesOfIdentifier) {
+					overridesOfIdentifier.push(override);
+				} else {
+					overridesByIdentifier.set(overrideIdentifier, [override]);
 				}
+			}
+		}
+		const overrideIdentifiers = new Set<string>();
+		for (const [overrideIdentifier, overridesOfIdentifier] of overridesByIdentifier) {
+			// The override value of an identifier with one override is that override's value: look it up
+			// without cloning and merging the contents of the identifier, as getOverrideValue does
+			const hasOverrideValue = key && overridesOfIdentifier.length === 1
+				? !!overridesOfIdentifier[0].contents && getConfigurationValue(overridesOfIdentifier[0].contents, key) !== undefined
+				: consolidateConfigurationModel.getOverrideValue(key, overrideIdentifier) !== undefined;
+			if (hasOverrideValue) {
+				overrideIdentifiers.add(overrideIdentifier);
 			}
 		}
 
