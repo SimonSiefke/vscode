@@ -30,6 +30,11 @@ import { WindowIntervalTimer, getWindow } from '../../../../base/browser/dom.js'
 export class ViewCursors extends ViewPart {
 
 	static readonly BLINK_INTERVAL = 500;
+	/**
+	 * Like the CSS blink animations, which run for 20 iterations, flat blinking stops
+	 * after 20 toggles and leaves the cursor visible until it moves again.
+	 */
+	static readonly BLINK_TOGGLE_COUNT = 20;
 
 	private _readOnly: boolean;
 	private _cursorBlinking: TextEditorCursorBlinkingStyle;
@@ -265,11 +270,17 @@ export class ViewCursors extends ViewPart {
 		if (!isHidden && !isSolid) {
 			if (blinkingStyle === TextEditorCursorBlinkingStyle.Blink) {
 				// flat blinking is handled by JavaScript to save battery life due to Chromium step timing issue https://bugs.chromium.org/p/chromium/issues/detail?id=361587
+				// Every toggle makes Chromium produce a new frame, which keeps the GPU process busy,
+				// so stop after a while, like the CSS blink animations do.
+				let remainingToggles = ViewCursors.BLINK_TOGGLE_COUNT;
 				this._cursorFlatBlinkInterval.cancelAndSet(() => {
 					if (this._isVisible) {
 						this._hide();
 					} else {
 						this._show();
+					}
+					if (--remainingToggles === 0) {
+						this._cursorFlatBlinkInterval.cancel();
 					}
 				}, ViewCursors.BLINK_INTERVAL, getWindow(this._domNode.domNode));
 			} else {
