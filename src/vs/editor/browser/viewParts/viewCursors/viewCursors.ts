@@ -43,6 +43,7 @@ export class ViewCursors extends ViewPart {
 	 * Whether flat blinking currently hides the cursors, see {@link _updateBlinking}.
 	 */
 	private _isFlatBlinkHidden: boolean;
+	private _isFlatBlinking: boolean;
 
 	private readonly _domNode: FastDomNode<HTMLElement>;
 
@@ -69,6 +70,7 @@ export class ViewCursors extends ViewPart {
 		this._isComposingInput = false;
 
 		this._isFlatBlinkHidden = false;
+		this._isFlatBlinking = false;
 
 		this._primaryCursor = new ViewCursor(this._context, CursorPlurality.Single);
 		this._secondaryCursors = [];
@@ -264,6 +266,7 @@ export class ViewCursors extends ViewPart {
 
 		this._blinkingEnabled = false;
 		this._isFlatBlinkHidden = false;
+		this._isFlatBlinking = !isHidden && !isSolid && blinkingStyle === TextEditorCursorBlinkingStyle.Blink;
 		this._updateDomClassName();
 
 		if (!isHidden && !isSolid) {
@@ -343,6 +346,9 @@ export class ViewCursors extends ViewPart {
 		}
 		if (this._cursorSmoothCaretAnimation === 'on' || this._cursorSmoothCaretAnimation === 'explicit') {
 			result += ' cursor-smooth-caret-animation';
+		}
+		if (this._isFlatBlinking) {
+			result += ' cursor-flat-blink';
 		}
 		if (this._isFlatBlinkHidden) {
 			result += ' cursor-flat-blink-hidden';

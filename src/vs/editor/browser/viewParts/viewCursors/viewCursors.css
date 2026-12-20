@@ -18,6 +18,11 @@
 }
 
 /* -- flat blinking: hidden like `visibility: hidden`, also for the mouse -- */
+.monaco-editor .cursors-layer.cursor-flat-blink {
+	/* Composites the layer, so that blinking only changes its opacity on the compositor, without repainting */
+	will-change: opacity;
+}
+
 .monaco-editor .cursors-layer.cursor-flat-blink-hidden {
 	opacity: 0;
 	pointer-events: none;
