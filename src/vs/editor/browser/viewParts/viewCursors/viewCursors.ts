@@ -39,7 +39,10 @@ export class ViewCursors extends ViewPart {
 	private _selectionIsEmpty: boolean;
 	private _isComposingInput: boolean;
 
-	private _isVisible: boolean;
+	/**
+	 * Whether flat blinking currently hides the cursors, see {@link _updateBlinking}.
+	 */
+	private _isFlatBlinkHidden: boolean;
 
 	private readonly _domNode: FastDomNode<HTMLElement>;
 
@@ -65,7 +68,7 @@ export class ViewCursors extends ViewPart {
 		this._selectionIsEmpty = true;
 		this._isComposingInput = false;
 
-		this._isVisible = false;
+		this._isFlatBlinkHidden = false;
 
 		this._primaryCursor = new ViewCursor(this._context, CursorPlurality.Single);
 		this._secondaryCursors = [];
@@ -260,17 +263,18 @@ export class ViewCursors extends ViewPart {
 		}
 
 		this._blinkingEnabled = false;
+		this._isFlatBlinkHidden = false;
 		this._updateDomClassName();
 
 		if (!isHidden && !isSolid) {
 			if (blinkingStyle === TextEditorCursorBlinkingStyle.Blink) {
 				// flat blinking is handled by JavaScript to save battery life due to Chromium step timing issue https://bugs.chromium.org/p/chromium/issues/detail?id=361587
+				// It toggles one class on the cursors layer, which sets its opacity, instead of the visibility
+				// of every cursor: a visibility change also changes the accessibility tree, and Chromium then
+				// produces a second frame for it after every toggle.
 				this._cursorFlatBlinkInterval.cancelAndSet(() => {
-					if (this._isVisible) {
-						this._hide();
-					} else {
-						this._show();
-					}
+					this._isFlatBlinkHidden = !this._isFlatBlinkHidden;
+					this._domNode.toggleClassName('cursor-flat-blink-hidden', this._isFlatBlinkHidden);
 				}, ViewCursors.BLINK_INTERVAL, getWindow(this._domNode.domNode));
 			} else {
 				this._startCursorBlinkAnimation.setIfNotSet(() => {
@@ -340,6 +344,9 @@ export class ViewCursors extends ViewPart {
 		if (this._cursorSmoothCaretAnimation === 'on' || this._cursorSmoothCaretAnimation === 'explicit') {
 			result += ' cursor-smooth-caret-animation';
 		}
+		if (this._isFlatBlinkHidden) {
+			result += ' cursor-flat-blink-hidden';
+		}
 		return result;
 	}
 
@@ -348,7 +355,6 @@ export class ViewCursors extends ViewPart {
 		for (let i = 0, len = this._secondaryCursors.length; i < len; i++) {
 			this._secondaryCursors[i].show();
 		}
-		this._isVisible = true;
 	}
 
 	private _hide(): void {
@@ -356,7 +362,6 @@ export class ViewCursors extends ViewPart {
 		for (let i = 0, len = this._secondaryCursors.length; i < len; i++) {
 			this._secondaryCursors[i].hide();
 		}
-		this._isVisible = false;
 	}
 
 	// ---- IViewPart implementation

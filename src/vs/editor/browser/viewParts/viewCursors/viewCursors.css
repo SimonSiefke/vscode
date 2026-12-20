@@ -17,6 +17,12 @@
 	border-radius: 9999px;
 }
 
+/* -- flat blinking: hidden like `visibility: hidden`, also for the mouse -- */
+.monaco-editor .cursors-layer.cursor-flat-blink-hidden {
+	opacity: 0;
+	pointer-events: none;
+}
+
 /* -- smooth-caret-animation -- */
 .monaco-editor .cursors-layer.cursor-smooth-caret-animation > .cursor {
 	transition: all 80ms;
