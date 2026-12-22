@@ -9,8 +9,9 @@ import { DeferredPromise, timeout } from '../../../../base/common/async.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { errorHandler } from '../../../../base/common/errors.js';
-import { Event } from '../../../../base/common/event.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
 import { Iterable } from '../../../../base/common/iterator.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
 import { URI } from '../../../../base/common/uri.js';
 import { mock, mockObject, MockObject } from '../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
@@ -18,8 +19,9 @@ import * as editorRange from '../../../../editor/common/core/range.js';
 import { ExtensionIdentifier, IExtensionDescription } from '../../../../platform/extensions/common/extensions.js';
 import { NullLogService } from '../../../../platform/log/common/log.js';
 import { NullTelemetryService } from '../../../../platform/telemetry/common/telemetryUtils.js';
+import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
 import { SerializableObjectWithBuffers } from '../../../services/extensions/common/proxyIdentifier.js';
-import { MainContext, MainThreadCommandsShape, MainThreadTestingShape, TestRunUpdate } from '../../common/extHost.protocol.js';
+import { ExtHostTestingShape, MainContext, MainThreadCommandsShape, MainThreadTestingShape, TestRunUpdate } from '../../common/extHost.protocol.js';
 import { ExtHostCommands } from '../../common/extHostCommands.js';
 import { ExtHostDocumentsAndEditors } from '../../common/extHostDocumentsAndEditors.js';
 import { IExtHostTelemetry } from '../../common/extHostTelemetry.js';
@@ -31,10 +33,13 @@ import { FileCoverage, Location, MarkdownString, Position, Range, TestMessage, T
 import { MainThreadTesting } from '../../browser/mainThreadTesting.js';
 import { SingleProxyRPCProtocol, TestRPCProtocol } from '../common/testRPCProtocol.js';
 import { TestId } from '../../../contrib/testing/common/testId.js';
-import { LiveTestResult } from '../../../contrib/testing/common/testResult.js';
+import { ITestProfileService } from '../../../contrib/testing/common/testProfileService.js';
+import { ITestResult, LiveTestResult } from '../../../contrib/testing/common/testResult.js';
+import { ITestResultService, ResultChangeEvent } from '../../../contrib/testing/common/testResultService.js';
+import { ITestService } from '../../../contrib/testing/common/testService.js';
 import { ITestItem, ITestMessage, ITestRunTask, TestDiffOpType, TestItemExpandState, TestMessageType, TestResultState, TestRunProfileBitset, TestsDiff, TestsDiffOp } from '../../../contrib/testing/common/testTypes.js';
 import { nullExtensionDescription } from '../../../services/extensions/common/extensions.js';
-import type { TestController, TestItem, TestRun, TestRunProfile, TestRunRequest } from 'vscode';
+import type { TestController, TestItem, TestRun, TestRunProfile, TestRunRequest, TestRunResult } from 'vscode';
 
 const simplify = (item: TestItem) => ({
 	id: item.id,
@@ -1686,6 +1691,10 @@ suite('ExtHost Testing', () => {
 		let commands: ExtHostCommands;
 
 		class TestExtHostTesting extends ExtHostTesting {
+			public get publishedResultIds() {
+				return [...this.testResultInternalIDs.values()];
+			}
+
 			public getProfileInternalId(ctrl: TestController, profile: TestRunProfile) {
 				for (const [id, p] of this.controllers.get(ctrl.id)!.profiles) {
 					if (profile === p) {
@@ -1713,6 +1722,67 @@ suite('ExtHost Testing', () => {
 			));
 		});
 
+		test('removes only disposed runs from published results and fires once', async () => {
+			ctrl.$publishTestResults(['a', 'b', 'c'].map((id, i) => ({
+				id,
+				completedAt: i,
+				items: [],
+				name: id,
+				request: { group: TestRunProfileBitset.Run, targets: [] },
+				tasks: [],
+			})));
+			const [c, , a] = ctrl.results;
+			const resultsAtEvent: (readonly TestRunResult[])[] = [];
+			ds.add(ctrl.onResultsChanged(() => resultsAtEvent.push(ctrl.results)));
+
+			await ctrl.$disposeRuns(['unpublished']);
+			await ctrl.$disposeRuns(['b']);
+			const afterFirst = { results: ctrl.results, ids: ctrl.publishedResultIds };
+			await ctrl.$disposeRuns(['c', 'a']);
+
+			assert.deepStrictEqual({ afterFirst, resultsAtEvent, ids: ctrl.publishedResultIds }, {
+				afterFirst: { results: [c, a], ids: ['a', 'c'] },
+				resultsAtEvent: [[c, a], []],
+				ids: [],
+			});
+		});
+
+		test('disposes the tracker of every removed run', async () => {
+			const controller = ds.add(ctrl.createTestController(nullExtensionDescription, 'ctrl', 'tests'));
+			const disposed: number[] = [];
+			[true, false, true].forEach((persist, i) => {
+				const run = controller.createTestRun(new TestRunRequestImpl(), undefined, persist);
+				ds.add(run.onDidDispose(() => disposed.push(i)));
+			});
+			const [first, second] = proxy.$startedExtensionTestRun.args.map(([run]) => run.id);
+
+			await ctrl.$disposeRuns([first, second]);
+
+			assert.deepStrictEqual(disposed, [0, 1]);
+		});
+
+		test('main thread disposes removed runs in one call', () => {
+			const extHost = mockObject<ExtHostTestingShape>()();
+			const onResultsChanged = ds.add(new Emitter<ResultChangeEvent>());
+			ds.add(new MainThreadTesting(
+				SingleProxyRPCProtocol(extHost),
+				new class extends mock<IUriIdentityService>() { },
+				new class extends mock<ITestService>() {
+					override readonly onDidCancelTestRun = Event.None;
+					override registerExtHost() { return Disposable.None; }
+				},
+				new class extends mock<ITestProfileService>() { override readonly onDidChange = Event.None; },
+				new class extends mock<ITestResultService>() { override readonly onResultsChanged = onResultsChanged.event; },
+			));
+			const live = (id: string) => ds.add(new LiveTestResult(id, true, { group: TestRunProfileBitset.Run, targets: [] }, 0, NullTelemetryService));
+			const hydrated = new class extends mock<ITestResult>() { override readonly id = 'hydrated'; };
+
+			onResultsChanged.fire({ removed: [live('b'), hydrated, live('a')] });
+			onResultsChanged.fire({ removed: [hydrated] });
+
+			assert.deepStrictEqual(extHost.$disposeRuns.args, [[['b', 'a']]]);
+		});
+
 		for (const command of ['vscode.peekTestError', 'testing.openOutputPeek']) {
 			test(`publishes pending failures before executing ${command}`, async () => {
 				const controller = ds.add(ctrl.createTestController(nullExtensionDescription, 'ctrl', 'tests'));
@@ -1734,7 +1804,7 @@ suite('ExtHost Testing', () => {
 					assert.strictEqual(proxy.$applyTestRunUpdates.callCount, 1);
 				} finally {
 					run.end();
-					await ctrl.$disposeRun(proxy.$startedExtensionTestRun.firstCall.args[0].id);
+					await ctrl.$disposeRuns([proxy.$startedExtensionTestRun.firstCall.args[0].id]);
 					clock.restore();
 				}
 			});
@@ -1779,7 +1849,7 @@ suite('ExtHost Testing', () => {
 				} finally {
 					await finish.complete();
 					run?.end();
-					await ctrl.$disposeRun('run');
+					await ctrl.$disposeRuns(['run']);
 					clock.restore();
 				}
 			});
@@ -1810,7 +1880,7 @@ suite('ExtHost Testing', () => {
 						run.end();
 					}
 					for (const [run] of proxy.$startedExtensionTestRun.args) {
-						await ctrl.$disposeRun(run.id);
+						await ctrl.$disposeRuns([run.id]);
 					}
 					clock.restore();
 				}
