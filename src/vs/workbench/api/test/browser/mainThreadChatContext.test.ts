@@ -28,7 +28,7 @@ suite('MainThreadChatContext', () => {
 			if (sibling === 'attachment') {
 				mainThread.$registerChatExplicitContextProvider(2, 'shared');
 			} else {
-				mainThread.$registerChatResourceContextProvider(2, 'shared', { uri: [{ language: '*' }] });
+				mainThread.$registerChatResourceContextProvider(2, 'shared', { uri: [{ $serialized: true, language: '*' }] });
 			}
 			mainThread.$updateWorkspaceContextItems(1, [{ handle: 10, label: 'workspace', value: 'context' }]);
 			const before = service.getWorkspaceContextItems();
