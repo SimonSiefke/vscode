@@ -6,6 +6,7 @@
 import { MarkdownString } from '../../../../../../../base/common/htmlContent.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../../../../base/common/lifecycle.js';
 import { autorun } from '../../../../../../../base/common/observable.js';
+import { InlineCompletionsController } from '../../../../../../../editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.js';
 import { themeColorFromId } from '../../../../../../../base/common/themables.js';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { isUUID } from '../../../../../../../base/common/uuid.js';
@@ -96,6 +97,7 @@ class InputEditorDecorations extends Disposable {
 			throw err;
 		}
 	};
+	private updateCompletion: Promise<void> | undefined;
 
 	constructor(
 		private readonly widget: IChatWidget,
@@ -174,6 +176,13 @@ class InputEditorDecorations extends Disposable {
 				this.triggerInputEditorDecorationsUpdate();
 			}
 		}));
+		const inlineCompletions = InlineCompletionsController.get(editor);
+		if (inlineCompletions) {
+			store.add(autorun(reader => {
+				inlineCompletions.model.read(reader)?.state.read(reader);
+				this.updateInputPlaceholderDecoration();
+			}));
+		}
 		store.add(editor.onMouseDown(e => {
 			this.mouseDownReference = undefined;
 
@@ -247,7 +256,17 @@ class InputEditorDecorations extends Disposable {
 		this.updateInputPlaceholderDecoration();
 
 		// with a delay, update the rest of the decorations
-		this.updateThrottle.trigger(this.updateAsyncInputEditorDecorationsThrottled).catch(this.handleUpdateAsyncInputEditorDecorationsError);
+		const completion = this.updateThrottle.trigger(this.updateAsyncInputEditorDecorationsThrottled);
+		// Rescheduling the pending update returns the same promise.
+		if (completion === this.updateCompletion) {
+			return;
+		}
+		this.updateCompletion = completion;
+		void completion.finally(() => {
+			if (this.updateCompletion === completion) {
+				this.updateCompletion = undefined;
+			}
+		}).catch(this.handleUpdateAsyncInputEditorDecorationsError);
 	}
 
 	private updateInputPlaceholderDecoration(): void {
@@ -255,16 +274,17 @@ class InputEditorDecorations extends Disposable {
 
 		const viewModel = this.widget.viewModel;
 		if (!viewModel) {
-			this.updateAriaPlaceholder(undefined);
-			// No bound view model yet (e.g. session still loading): clear any stale
-			// placeholder decoration so it doesn't render over typed text. See #325323.
-			if (inputValue) {
-				this.widget.inputEditor.setDecorationsByType(decorationDescription, placeholderDecorationType, []);
-			}
+			// A mode decoration from the outgoing chat must not cover the loading prompt or typed text.
+			this.updateAriaPlaceholder(inputValue ? undefined : this.widget.inputEditor.getOption(EditorOption.placeholder));
+			this.widget.inputEditor.setDecorationsByType(decorationDescription, placeholderDecorationType, []);
 			return;
 		}
 
 		if (!inputValue) {
+			// Ghost text in the empty input takes the placeholder's place on screen, not for screen readers. The class goes on the
+			// editor's container: the editor sets its own element's classes afresh as it gains or loses focus.
+			const ghostText = !!InlineCompletionsController.get(this.widget.inputEditor)?.model.get()?.state.get();
+			this.widget.inputEditor.getContainerDomNode().classList.toggle('chat-input-ghost-text', ghostText);
 			// If the editor's placeholder option is set (e.g. dictation shows
 			// "Listening…"), PlaceholderTextContribution renders it already; skip
 			// the decoration placeholder so the two don't render on top of each
@@ -298,7 +318,7 @@ class InputEditorDecorations extends Disposable {
 				}
 			];
 			this.updateAriaPlaceholder(displayPlaceholder || undefined);
-			this.widget.inputEditor.setDecorationsByType(decorationDescription, placeholderDecorationType, decoration);
+			this.widget.inputEditor.setDecorationsByType(decorationDescription, placeholderDecorationType, ghostText ? [] : decoration);
 			return;
 		}
 
