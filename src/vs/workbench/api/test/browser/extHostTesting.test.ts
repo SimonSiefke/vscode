@@ -20,8 +20,7 @@ import { ExtensionIdentifier, IExtensionDescription } from '../../../../platform
 import { NullLogService } from '../../../../platform/log/common/log.js';
 import { NullTelemetryService } from '../../../../platform/telemetry/common/telemetryUtils.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
-import { IExtHostContext } from '../../../services/extensions/common/extHostCustomers.js';
-import { Proxied, SerializableObjectWithBuffers } from '../../../services/extensions/common/proxyIdentifier.js';
+import { SerializableObjectWithBuffers } from '../../../services/extensions/common/proxyIdentifier.js';
 import { ExtHostTestingShape, MainContext, MainThreadCommandsShape, MainThreadTestingShape, TestRunUpdate } from '../../common/extHost.protocol.js';
 import { ExtHostCommands } from '../../common/extHostCommands.js';
 import { ExtHostDocumentsAndEditors } from '../../common/extHostDocumentsAndEditors.js';
@@ -1748,13 +1747,25 @@ suite('ExtHost Testing', () => {
 			});
 		});
 
+		test('disposes the tracker of every removed run', async () => {
+			const controller = ds.add(ctrl.createTestController(nullExtensionDescription, 'ctrl', 'tests'));
+			const disposed: number[] = [];
+			[true, false, true].forEach((persist, i) => {
+				const run = controller.createTestRun(new TestRunRequestImpl(), undefined, persist);
+				ds.add(run.onDidDispose(() => disposed.push(i)));
+			});
+			const [first, second] = proxy.$startedExtensionTestRun.args.map(([run]) => run.id);
+
+			await ctrl.$disposeRuns([first, second]);
+
+			assert.deepStrictEqual(disposed, [0, 1]);
+		});
+
 		test('main thread disposes removed runs in one call', () => {
 			const extHost = mockObject<ExtHostTestingShape>()();
 			const onResultsChanged = ds.add(new Emitter<ResultChangeEvent>());
 			ds.add(new MainThreadTesting(
-				new class extends mock<IExtHostContext>() {
-					override getProxy<T>(): Proxied<T> { return extHost as unknown as Proxied<T>; }
-				},
+				SingleProxyRPCProtocol(extHost),
 				new class extends mock<IUriIdentityService>() { },
 				new class extends mock<ITestService>() {
 					override readonly onDidCancelTestRun = Event.None;
