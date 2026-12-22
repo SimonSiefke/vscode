@@ -1293,13 +1293,7 @@ export class QuickInputList extends Disposable {
 					if (!(e.element instanceof QuickPickItemElement)) {
 						return false;
 					}
-					const parent = this._tree.getParentElement(e.element);
-					if (parent === null || this._getFirstVisibleItem(parent) !== e.element) {
-						this._tree.reveal(e.element);
-					} else {
-						// Only if we are the first child of a separator do we reveal the separator
-						this._tree.reveal(parent);
-					}
+					this._revealItemOnBackwardNavigation(e.element);
 					return true;
 				});
 				const currentFocus = this._tree.getFocus();
@@ -1322,12 +1316,7 @@ export class QuickInputList extends Disposable {
 					if (!(e.element instanceof QuickPickItemElement)) {
 						return false;
 					}
-					const parent = this._tree.getParentElement(e.element);
-					if (parent === null || this._getFirstVisibleItem(parent) !== e.element) {
-						this._tree.reveal(e.element);
-					} else {
-						this._tree.reveal(parent);
-					}
+					this._revealItemOnBackwardNavigation(e.element);
 					return true;
 				});
 				break;
@@ -1380,6 +1369,15 @@ export class QuickInputList extends Disposable {
 				break;
 			}
 		}
+	}
+
+	private _revealItemOnBackwardNavigation(item: QuickPickItemElement): void {
+		const parent = this._tree.getParentElement(item);
+		if (parent !== null && this._getFirstVisibleItem(parent) === item) {
+			this._tree.reveal(parent);
+		}
+		// A separator can itself be visible at the bottom of the viewport while its item is offscreen.
+		this._tree.reveal(item);
 	}
 
 	clearFocus() {
