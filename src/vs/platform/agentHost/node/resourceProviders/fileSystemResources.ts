@@ -10,10 +10,11 @@ import { toErrorMessage } from '../../../../base/common/errorMessage.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { getMediaOrTextMime } from '../../../../base/common/mime.js';
 import { Schemas } from '../../../../base/common/network.js';
+import { isWindows } from '../../../../base/common/platform.js';
 import { dirname as resourcesDirname, extUriBiasedIgnorePathCase } from '../../../../base/common/resources.js';
 import { hasKey } from '../../../../base/common/types.js';
 import { URI } from '../../../../base/common/uri.js';
-import { FileOperationResult, IFileService, toFileOperationResult } from '../../../files/common/files.js';
+import { FileOperationResult, hasFileRealpathCapability, IFileService, toFileOperationResult } from '../../../files/common/files.js';
 import { AhpErrorCodes, ContentEncoding, JSON_RPC_INTERNAL_ERROR, ProtocolError, ResourceType, ResourceWriteMode, type DirectoryEntry, type ResourceCopyParams, type ResourceCopyResult, type ResourceDeleteParams, type ResourceDeleteResult, type ResourceListResult, type ResourceMkdirParams, type ResourceMkdirResult, type ResourceMoveParams, type ResourceMoveResult, type ResourceReadResult, type ResourceResolveParams, type ResourceResolveResult, type ResourceWriteParams, type ResourceWriteResult } from '../../common/state/sessionProtocol.js';
 import type { IAgentHostResourceProvider } from '../agentHostResourceProviders.js';
 
@@ -287,14 +288,8 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 		const uri = typeof params.uri === 'string' ? URI.parse(params.uri) : URI.revive(params.uri);
 		try {
 			const stat = await this._fileService.stat(uri);
-			let resolvedUri = uri;
-			if (params.followSymlinks !== false) {
-				if (uri.scheme === Schemas.file) {
-					resolvedUri = URI.file(await realpath(uri.fsPath)).with({ query: uri.query, fragment: uri.fragment });
-				} else {
-					resolvedUri = await this._fileService.realpath(uri) ?? uri;
-				}
-			}
+			// Report the real path, so clients can tell a link from its target.
+			const resolved = params.followSymlinks === false ? uri : await this._realpath(uri);
 			let type: ResourceType;
 			if (stat.isSymbolicLink && params.followSymlinks === false) {
 				// `IFileService.stat` always follows symlinks in its
@@ -308,7 +303,7 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 				type = ResourceType.File;
 			}
 			const result: ResourceResolveResult = {
-				uri: resolvedUri.toString(),
+				uri: resolved.toString(),
 				type,
 				...(stat.size !== undefined ? { size: stat.size } : {}),
 				...(stat.mtime !== undefined ? { mtime: new Date(stat.mtime).toISOString() } : {}),
@@ -326,6 +321,20 @@ export class FileSystemResources extends Disposable implements IAgentHostResourc
 				throw new ProtocolError(AhpErrorCodes.PermissionDenied, `Permission denied: ${uri.toString()}`);
 			}
 			throw new ProtocolError(JSON_RPC_INTERNAL_ERROR, `Failed to resolve resource: ${uri.toString()}: ${toErrorMessage(error)}`);
+		}
+	}
+
+	private async _realpath(uri: URI): Promise<URI> {
+		if (uri.scheme !== Schemas.file) {
+			return await this._fileService.realpath(uri) ?? uri;
+		}
+		try {
+			// The native realpath resolves subst drives on Windows, so use the disk provider there.
+			const provider = isWindows ? this._fileService.getProvider(Schemas.file) : undefined;
+			return URI.file(provider && hasFileRealpathCapability(provider) ? await provider.realpath(uri) : await realpath(uri.fsPath)).with({ query: uri.query, fragment: uri.fragment });
+		} catch {
+			// Report the requested URI when it has no real path, such as for a dangling link.
+			return uri;
 		}
 	}
 
