@@ -31,10 +31,11 @@ export class ViewCursors extends ViewPart {
 
 	static readonly BLINK_INTERVAL = 500;
 	/**
-	 * Like the CSS blink animations, which run for 20 iterations, flat blinking stops
-	 * after 20 toggles and leaves the cursor visible until it moves again.
+	 * The opacity of the cursors layer while flat blinking hides the cursors: it changes no pixel,
+	 * but unlike `0` it lets Chromium update the opacity on the compositor without repainting,
+	 * see {@link _updateBlinking}.
 	 */
-	static readonly BLINK_TOGGLE_COUNT = 20;
+	static readonly FLAT_BLINK_HIDDEN_OPACITY = '0.001';
 
 	private _readOnly: boolean;
 	private _cursorBlinking: TextEditorCursorBlinkingStyle;
@@ -44,7 +45,8 @@ export class ViewCursors extends ViewPart {
 	private _selectionIsEmpty: boolean;
 	private _isComposingInput: boolean;
 
-	private _isVisible: boolean;
+	private _isFlatBlinking: boolean;
+	private _isFlatBlinkHidden: boolean;
 
 	private readonly _domNode: FastDomNode<HTMLElement>;
 
@@ -70,7 +72,8 @@ export class ViewCursors extends ViewPart {
 		this._selectionIsEmpty = true;
 		this._isComposingInput = false;
 
-		this._isVisible = false;
+		this._isFlatBlinking = false;
+		this._isFlatBlinkHidden = false;
 
 		this._primaryCursor = new ViewCursor(this._context, CursorPlurality.Single);
 		this._secondaryCursors = [];
@@ -265,23 +268,18 @@ export class ViewCursors extends ViewPart {
 		}
 
 		this._blinkingEnabled = false;
+		this._isFlatBlinking = !isHidden && !isSolid && blinkingStyle === TextEditorCursorBlinkingStyle.Blink;
+		this._setFlatBlinkHidden(false);
 		this._updateDomClassName();
 
 		if (!isHidden && !isSolid) {
 			if (blinkingStyle === TextEditorCursorBlinkingStyle.Blink) {
 				// flat blinking is handled by JavaScript to save battery life due to Chromium step timing issue https://bugs.chromium.org/p/chromium/issues/detail?id=361587
-				// Every toggle makes Chromium produce a new frame, which keeps the GPU process busy,
-				// so stop after a while, like the CSS blink animations do.
-				let remainingToggles = ViewCursors.BLINK_TOGGLE_COUNT;
+				// It sets the inline opacity of the cursors layer, which `cursor-flat-blink` composites,
+				// instead of the visibility of every cursor: Chromium then updates the opacity on the
+				// compositor, without style, paint or accessibility work and the extra frames they need.
 				this._cursorFlatBlinkInterval.cancelAndSet(() => {
-					if (this._isVisible) {
-						this._hide();
-					} else {
-						this._show();
-					}
-					if (--remainingToggles === 0) {
-						this._cursorFlatBlinkInterval.cancel();
-					}
+					this._setFlatBlinkHidden(!this._isFlatBlinkHidden);
 				}, ViewCursors.BLINK_INTERVAL, getWindow(this._domNode.domNode));
 			} else {
 				this._startCursorBlinkAnimation.setIfNotSet(() => {
@@ -290,6 +288,14 @@ export class ViewCursors extends ViewPart {
 				}, ViewCursors.BLINK_INTERVAL);
 			}
 		}
+	}
+
+	private _setFlatBlinkHidden(hidden: boolean): void {
+		if (this._isFlatBlinkHidden === hidden) {
+			return;
+		}
+		this._isFlatBlinkHidden = hidden;
+		this._domNode.domNode.style.opacity = hidden ? ViewCursors.FLAT_BLINK_HIDDEN_OPACITY : '';
 	}
 
 	// --- end blinking logic
@@ -351,6 +357,9 @@ export class ViewCursors extends ViewPart {
 		if (this._cursorSmoothCaretAnimation === 'on' || this._cursorSmoothCaretAnimation === 'explicit') {
 			result += ' cursor-smooth-caret-animation';
 		}
+		if (this._isFlatBlinking) {
+			result += ' cursor-flat-blink';
+		}
 		return result;
 	}
 
@@ -359,7 +368,6 @@ export class ViewCursors extends ViewPart {
 		for (let i = 0, len = this._secondaryCursors.length; i < len; i++) {
 			this._secondaryCursors[i].show();
 		}
-		this._isVisible = true;
 	}
 
 	private _hide(): void {
@@ -367,7 +375,6 @@ export class ViewCursors extends ViewPart {
 		for (let i = 0, len = this._secondaryCursors.length; i < len; i++) {
 			this._secondaryCursors[i].hide();
 		}
-		this._isVisible = false;
 	}
 
 	// ---- IViewPart implementation

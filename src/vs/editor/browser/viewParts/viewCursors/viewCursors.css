@@ -17,6 +17,11 @@
 	border-radius: 9999px;
 }
 
+/* -- flat blinking: a composited layer, so that its opacity changes without repainting -- */
+.monaco-editor .cursors-layer.cursor-flat-blink {
+	will-change: opacity;
+}
+
 /* -- smooth-caret-animation -- */
 .monaco-editor .cursors-layer.cursor-smooth-caret-animation > .cursor {
 	transition: all 80ms;

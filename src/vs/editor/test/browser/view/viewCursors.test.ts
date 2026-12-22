@@ -18,30 +18,39 @@ suite('ViewCursors', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
 
-	function primaryCursorVisibility(viewCursors: ViewCursors): string {
-		return (viewCursors.getDomNode().domNode.firstElementChild as HTMLElement).style.visibility;
-	}
-
-	test('flat blinking stops after a while with the cursor visible and restarts when the cursor moves', () => {
+	test('flat blinking hides and shows the cursors every 500ms for as long as the editor has focus', () => {
 		const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
 		try {
 			testViewModel(['hello world'], { cursorBlinking: 'blink' }, (viewModel, model, configuration) => {
 				const viewCursors = new ViewCursors(new ViewContext(configuration, new TestColorTheme(), viewModel));
+				const layer = viewCursors.getDomNode().domNode;
+				const cursor = layer.firstElementChild as HTMLElement;
+				const isHidden = () => layer.style.opacity === ViewCursors.FLAT_BLINK_HIDDEN_OPACITY;
 				try {
 					viewCursors.onFocusChanged(new viewEvents.ViewFocusChangedEvent(true));
-					assert.strictEqual(primaryCursorVisibility(viewCursors), 'inherit');
-
-					clock.tick(ViewCursors.BLINK_INTERVAL);
-					assert.strictEqual(primaryCursorVisibility(viewCursors), 'hidden');
-
-					clock.tick((ViewCursors.BLINK_TOGGLE_COUNT - 1) * ViewCursors.BLINK_INTERVAL);
-					assert.strictEqual(primaryCursorVisibility(viewCursors), 'inherit');
-					assert.strictEqual(clock.countTimers(), 0);
+					assert.ok(layer.classList.contains('cursor-flat-blink'));
+					const states = [isHidden()];
+					for (let i = 0; i < 100; i++) {
+						clock.tick(ViewCursors.BLINK_INTERVAL);
+						states.push(isHidden());
+					}
+					assert.deepStrictEqual(states, states.map((_, i) => i % 2 === 1));
+					// Blinking leaves the visibility of the cursor itself alone.
+					assert.strictEqual(cursor.style.visibility, 'inherit');
 
 					const selection = new Selection(1, 3, 1, 3);
 					viewCursors.onCursorStateChanged(new viewEvents.ViewCursorStateChangedEvent([selection], [selection], CursorChangeReason.Explicit));
-					clock.tick(ViewCursors.BLINK_INTERVAL);
-					assert.strictEqual(primaryCursorVisibility(viewCursors), 'hidden');
+					assert.strictEqual(isHidden(), false);
+					clock.tick(ViewCursors.BLINK_INTERVAL - 1);
+					assert.strictEqual(isHidden(), false);
+					clock.tick(1);
+					assert.strictEqual(isHidden(), true);
+
+					viewCursors.onFocusChanged(new viewEvents.ViewFocusChangedEvent(false));
+					assert.strictEqual(isHidden(), false);
+					assert.strictEqual(layer.classList.contains('cursor-flat-blink'), false);
+					assert.strictEqual(cursor.style.visibility, 'hidden');
+					assert.strictEqual(clock.countTimers(), 0);
 				} finally {
 					viewCursors.dispose();
 				}
