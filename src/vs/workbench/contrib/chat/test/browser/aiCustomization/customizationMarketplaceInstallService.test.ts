@@ -32,7 +32,6 @@ import { IGalleryMcpServer, mcpGalleryServiceUrlConfig } from '../../../../../..
 import { IMcpGalleryManifest, IMcpGalleryManifestService } from '../../../../../../platform/mcp/common/mcpGalleryManifest.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../../../platform/telemetry/common/telemetry.js';
-import { NullTelemetryServiceShape } from '../../../../../../platform/telemetry/common/telemetryUtils.js';
 import { IChatEntitlementService } from '../../../../../services/chat/common/chatEntitlementService.js';
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { IMcpWorkbenchService, IWorkbenchMcpServer, McpServerInstallState } from '../../../../mcp/common/mcpTypes.js';
@@ -50,6 +49,7 @@ import { IPluginInstallService } from '../../../common/plugins/pluginInstallServ
 import { IMarketplaceInstalledPlugin, IMarketplaceReference, IPluginMarketplaceService, IMarketplacePlugin, IPluginSourceDescriptor, MarketplaceType, parseMarketplaceReference, PluginSourceKind } from '../../../common/plugins/pluginMarketplaceService.js';
 import { SKILL_FILENAME } from '../../../common/promptSyntax/config/promptFileLocations.js';
 import { TestStorageService } from '../../../../../test/common/workbenchTestServices.js';
+import { TestDataTelemetryService } from '../../../../../../platform/telemetry/test/common/testTelemetryService.js';
 
 const skillDestination = URI.file('/workspace/.github/skills/demo-skill');
 const connectorInstallationTarget = { kind: 'copilotConnector', name: 'mail' } as const;
@@ -62,16 +62,6 @@ const sources = [
 	CustomizationMarketplaceSources.PluginMarketplaces,
 	{ ...CustomizationMarketplaceSources.McpGallery, enablementSetting: mcpGalleryTestSetting },
 ];
-
-class TestTelemetryService extends NullTelemetryServiceShape {
-	readonly events: { readonly name: string; readonly data: Record<string, unknown> }[] = [];
-
-	override publicLog2(eventName?: string, data?: Record<string, unknown>): void {
-		if (eventName && data) {
-			this.events.push({ name: eventName, data });
-		}
-	}
-}
 
 function resource(overrides: Partial<ICustomizationMarketplaceResource> = {}): ICustomizationMarketplaceResource {
 	return {
@@ -306,6 +296,7 @@ suite('CustomizationMarketplaceInstallService', () => {
 			readonly disconnectCalls: string[] = [];
 			statusOverride: CopilotConnectorConnectionStatus | undefined;
 			statusDetailOverride: CopilotConnectorConnectionStatusDetail | undefined;
+			homepageOverride: string | undefined;
 			catalogVisible = true;
 			onConnect: ((name: string, token: CancellationToken) => Promise<void>) | undefined;
 			onDisconnect: ((name: string, token: CancellationToken) => Promise<void>) | undefined;
@@ -314,6 +305,7 @@ suite('CustomizationMarketplaceInstallService', () => {
 					name: 'mail',
 					displayName: 'Mail',
 					description: 'Search mail',
+					homepage: this.homepageOverride,
 					tags: [],
 					keywords: [],
 					capabilities: [],
@@ -415,7 +407,7 @@ suite('CustomizationMarketplaceInstallService', () => {
 		instantiationService.stub(IConfigurationService, configurationService);
 		instantiationService.stub(IFileService, fileService);
 		instantiationService.stub(ILogService, logService);
-		const telemetryService = new TestTelemetryService();
+		const telemetryService = new TestDataTelemetryService();
 		instantiationService.stub(ITelemetryService, telemetryService);
 		instantiationService.stub(IStorageService, storageService);
 		const service = store.add(instantiationService.createInstance(CustomizationMarketplaceInstallService));
@@ -593,6 +585,32 @@ suite('CustomizationMarketplaceInstallService', () => {
 		assert.deepStrictEqual(changes, ['plugins', 'mcp', 'entitlement', 'configuration']);
 	});
 
+	test('queues only one follow-up when provider installations change during a refresh', async () => {
+		const changes = store.add(new Emitter<void>());
+		const initialRead = new DeferredPromise<void>();
+		const nextRead = new DeferredPromise<void>();
+		let reads = 0;
+		const provider = new class extends mock<ICustomizationMarketplaceInstallProvider>() {
+			override readonly onDidChange = changes.event;
+			override async getInstallations() {
+				if (++reads === 1) {
+					await initialRead.p;
+				} else {
+					await nextRead.complete();
+				}
+				return [];
+			}
+		}();
+		await createFixture({ enabled: true, installProvider: provider });
+		for (let i = 0; i < 5; i++) {
+			changes.fire();
+		}
+		const readsWhilePending = reads;
+		await initialRead.complete();
+		await nextRead.p;
+		assert.deepStrictEqual([readsWhilePending, reads], [1, 2]);
+	});
+
 	test('uses provider inventory as authority and enriches it with observed catalog icons without persistence', async () => {
 		const providerChanges = store.add(new Emitter<void>());
 		const candidate = resource({ version: '1.0.0', icon: URI.parse('https://example.com/skill.png') });
@@ -640,9 +658,9 @@ suite('CustomizationMarketplaceInstallService', () => {
 	test('matches an installed direct plugin to its catalog source after restart', async () => {
 		const pluginUri = URI.file('/plugins/azure-devops');
 		const candidate = resource({
-			sourceId: CustomizationMarketplaceSources.AgentFinderPublicFeed.id,
 			identifier: 'azure-devops-copilot-plugin',
 			displayName: 'Azure DevOps Copilot Plugin',
+			icon: URI.parse('https://example.com/plugin.png'),
 			mediaType: CustomizationMarketplaceMediaType.CopilotPlugin,
 			version: '0.1.56',
 			repository: URI.parse('https://github.com/microsoft/azure-devops-copilot-plugin'),
@@ -655,9 +673,8 @@ suite('CustomizationMarketplaceInstallService', () => {
 			},
 		});
 		const installedResource = resource({
-			sourceId: CustomizationMarketplaceSources.AgentFinderPublicFeed.id,
 			identifier: 'direct-source-id',
-			displayName: 'Azure DevOps Copilot Plugin',
+			displayName: 'azure-devops-copilot-plugin',
 			mediaType: CustomizationMarketplaceMediaType.CopilotPlugin,
 			version: '0.1.56',
 			repository: URI.parse('https://github.com/microsoft/azure-devops-copilot-plugin'),
@@ -669,33 +686,103 @@ suite('CustomizationMarketplaceInstallService', () => {
 			},
 		});
 		const uninstalls: IRecordedCustomizationMarketplaceResource[] = [];
+		let installed = true;
 		const provider = new class implements ICustomizationMarketplaceInstallProvider {
 			readonly onDidChange = Event.None;
 			getInstallations(): Promise<readonly IRecordedCustomizationMarketplaceResource[]> {
-				return Promise.resolve([{
+				return Promise.resolve(installed ? [{
 					installationId: 'plugin:direct:direct-source-id',
 					resource: installedResource,
 					state: { kind: 'installed', target: { kind: 'plugin', uri: pluginUri, name: 'azure-devops-copilot-plugin' } },
-				}]);
+				}] : []);
 			}
-			install(): Promise<void> { throw new Error('Unexpected install'); }
+			async install(): Promise<void> { installed = true; }
 			repair(): Promise<void> { throw new Error('Unexpected repair'); }
-			async uninstall(_session: URI, installation: IRecordedCustomizationMarketplaceResource): Promise<void> { uninstalls.push(installation); }
+			async uninstall(_session: URI, installation: IRecordedCustomizationMarketplaceResource): Promise<void> {
+				uninstalls.push(installation);
+				installed = false;
+			}
 		}();
-		const fixture = await createFixture({ enabled: true, installProvider: provider });
+		const fixture = await createFixture({ enabled: true, installProvider: provider, searchProvider: { async query() { return { items: [] }; } } });
 		await timeout(0);
 
 		const state = fixture.service.getInstallState(candidate);
+		await timeout(0);
+		const rows = fixture.service.installations.get().installations.map(item => ({
+			name: item.resource.displayName, icon: URI.isUri(item.resource.icon) ? item.resource.icon.toString() : undefined,
+		}));
 		await fixture.service.uninstall(candidate);
+		const uninstalledState = fixture.service.getInstallState(candidate).kind;
+		await fixture.service.install(candidate);
 
 		assert.deepStrictEqual({
 			state: state.kind === 'installed'
 				? { kind: state.kind, target: { ...state.target, uri: state.target.kind === 'plugin' ? state.target.uri?.toString() : undefined } }
 				: state,
 			uninstalls: uninstalls.map(installation => installation.installationId),
+			rows,
+			uninstalledState,
+			reinstalledState: fixture.service.getInstallState(candidate).kind,
 		}, {
 			state: { kind: 'installed', target: { kind: 'plugin', uri: pluginUri.toString(), name: 'azure-devops-copilot-plugin' } },
 			uninstalls: ['plugin:direct:direct-source-id'],
+			rows: [{ name: 'Azure DevOps Copilot Plugin', icon: 'https://example.com/plugin.png' }],
+			uninstalledState: 'available',
+			reinstalledState: 'installed',
+		});
+	});
+
+	test('keeps marketplace copies and ambiguous direct sources separate from a feed item', async () => {
+		const candidate = resource({
+			identifier: 'feed-plugin',
+			mediaType: CustomizationMarketplaceMediaType.CopilotPlugin,
+			externalUrl: 'https://example.test/plugin',
+			installation: { kind: 'providerCatalog', resourceKind: 'plugin', selectionId: 'selection', repository: 'owner/repo', path: 'plugins/demo/plugin.json' },
+		});
+		const direct = resource({
+			identifier: 'direct',
+			mediaType: CustomizationMarketplaceMediaType.CopilotPlugin,
+			installation: { kind: 'plugin', repository: 'owner/repo', ref: 'sha', path: 'plugins/demo' },
+		});
+		const marketplace = resource({
+			identifier: 'marketplace',
+			mediaType: CustomizationMarketplaceMediaType.CopilotPlugin,
+			externalUrl: candidate.externalUrl,
+			installation: { kind: 'configuredPlugin', name: 'demo', marketplace: 'awesome-copilot' },
+		});
+		const changes = store.add(new Emitter<void>());
+		let resources = [marketplace, direct];
+		const removed: string[] = [];
+		const provider = new class implements ICustomizationMarketplaceInstallProvider {
+			readonly onDidChange = changes.event;
+			async getInstallations(): Promise<readonly IRecordedCustomizationMarketplaceResource[]> {
+				return resources.map(resource => ({
+					resource, installationId: resource.identifier, state: { kind: 'installed', target: { kind: 'plugin', name: 'demo' } },
+				}));
+			}
+			install(): Promise<void> { throw new Error('Unexpected install'); }
+			repair(): Promise<void> { throw new Error('Unexpected repair'); }
+			async uninstall(_session: URI, installation: IRecordedCustomizationMarketplaceResource): Promise<void> {
+				removed.push(installation.installationId!);
+				resources = resources.filter(resource => resource.identifier !== installation.installationId);
+			}
+		}();
+		const fixture = await createFixture({ enabled: true, installProvider: provider, searchProvider: { async query() { return { items: [] }; } } });
+		await timeout(0);
+		const installedState = fixture.service.getInstallState(candidate).kind;
+		await fixture.service.uninstall(candidate);
+		const marketplaceOnlyState = fixture.service.getInstallState(candidate).kind;
+		resources = [marketplace, direct, { ...direct, identifier: 'other-direct', installation: { kind: 'plugin', repository: 'owner/repo', ref: 'other-sha', path: 'plugins/demo' } }];
+		changes.fire();
+		await timeout(0);
+		const ambiguousState = fixture.service.getInstallState(candidate).kind;
+		await assert.rejects(fixture.service.uninstall(candidate), /identified uniquely/);
+		assert.deepStrictEqual({
+			installedState, marketplaceOnlyState, ambiguousState, removed,
+			identifiers: fixture.service.installations.get().installations.map(item => item.resource.identifier),
+		}, {
+			installedState: 'installed', marketplaceOnlyState: 'available', ambiguousState: 'unavailable', removed: ['direct'],
+			identifiers: ['marketplace', 'direct', 'other-direct'],
 		});
 	});
 
@@ -764,6 +851,10 @@ suite('CustomizationMarketplaceInstallService', () => {
 			icon: undefined,
 			installation: undefined,
 		};
+		const alias = {
+			...candidate,
+			identifier: `${itemUrl}?source=alias`,
+		};
 		const provider = new class implements ICustomizationMarketplaceInstallProvider {
 			readonly onDidChange = Event.None;
 			getInstallations(): Promise<readonly IRecordedCustomizationMarketplaceResource[]> {
@@ -782,22 +873,70 @@ suite('CustomizationMarketplaceInstallService', () => {
 
 		fixture.service.getInstallState(providerResource);
 		const state = fixture.service.getInstallState(candidate);
+		const aliasState = fixture.service.getInstallState(alias);
 		await timeout(0);
 		const snapshot = fixture.service.installations.get();
 		const associated = snapshot.findByResource(candidate);
+		const providerAssociation = fixture.service.findInstallation(candidate);
+		const aliasProviderAssociation = fixture.service.findInstallation(alias);
 
 		assert.deepStrictEqual({
 			state,
+			aliasState,
 			installationCount: snapshot.installations.length,
-			installationId: associated?.installationId,
+			installationId: providerAssociation?.installationId,
+			aliasInstallationId: aliasProviderAssociation?.installationId,
 			resourceIdentifier: associated?.resource.identifier,
 			icon: URI.isUri(associated?.resource.icon) ? associated.resource.icon.toString() : undefined,
 		}, {
 			state: { kind: 'installed', target: { kind: 'mcp', name: 'com.figma.mcp/mcp' } },
+			aliasState: { kind: 'installed', target: { kind: 'mcp', name: 'com.figma.mcp/mcp' } },
 			installationCount: 1,
 			installationId: 'figma-installation',
+			aliasInstallationId: 'figma-installation',
 			resourceIdentifier: itemUrl,
 			icon: 'https://example.com/figma.png',
+		});
+	});
+
+	test('refreshes provider installation metadata when compatibility tags change', async () => {
+		const icon = URI.parse('https://example.com/canvas.png');
+		const providerResource = resource({
+			identifier: 'canvas-plugin',
+			displayName: 'Canvas Plugin',
+			mediaType: CustomizationMarketplaceMediaType.CopilotPlugin,
+			icon,
+			tags: [],
+			installation: { kind: 'providerCatalog', resourceKind: 'plugin', selectionId: 'canvas-plugin' },
+		});
+		const candidate = { ...providerResource, compatibilityTags: ['canvas', 'canvas-only'] };
+		const provider = new class implements ICustomizationMarketplaceInstallProvider {
+			readonly onDidChange = Event.None;
+			getInstallations(): Promise<readonly IRecordedCustomizationMarketplaceResource[]> {
+				return Promise.resolve([{
+					installationId: 'canvas-plugin-installation',
+					resource: providerResource,
+					state: { kind: 'installed', target: { kind: 'plugin', name: 'canvas-plugin' } },
+				}]);
+			}
+			install(): Promise<void> { throw new Error('Unexpected install'); }
+			repair(): Promise<void> { throw new Error('Unexpected repair'); }
+			uninstall(): Promise<void> { throw new Error('Unexpected uninstall'); }
+		}();
+		const fixture = await createFixture({ enabled: true, installProvider: provider });
+		await timeout(0);
+
+		fixture.service.getInstallState(providerResource);
+		fixture.service.getInstallState(candidate);
+		await timeout(0);
+		const associated = fixture.service.installations.get().findByResource(candidate);
+
+		assert.deepStrictEqual({
+			installationId: associated?.installationId,
+			compatibilityTags: associated?.resource.compatibilityTags,
+		}, {
+			installationId: 'canvas-plugin-installation',
+			compatibilityTags: ['canvas', 'canvas-only'],
 		});
 	});
 
@@ -828,11 +967,55 @@ suite('CustomizationMarketplaceInstallService', () => {
 		changes.fire();
 		await timeout(0);
 		await fixture.service.repair(candidate);
-		await fixture.service.uninstall(candidate);
+		await assert.rejects(fixture.service.uninstallProviderInstallation(URI.parse('test-harness:///other-session'), 'sdk-skill'), /could not be identified/);
+		await fixture.service.uninstallProviderInstallation(fixture.harnessService.activeSessionResource.get(), 'sdk-skill');
 
 		assert.deepStrictEqual({ calls, state: fixture.service.getInstallState(candidate).kind }, {
 			calls: ['install', 'repair', 'uninstall'],
 			state: 'available',
+		});
+	});
+
+	test('associates SDK plugin records without client discovery or an installed filesystem URI', async () => {
+		const candidate = resource({
+			identifier: 'featured-plugin',
+			mediaType: CustomizationMarketplaceMediaType.CopilotPlugin,
+			installation: { kind: 'providerPlugin', name: 'demo', marketplace: 'marketplace', marketplaceSource: 'owner/catalog' },
+		});
+		const recorded: IRecordedCustomizationMarketplaceResource = {
+			installationId: 'sdk-plugin',
+			resource: {
+				...candidate,
+				identifier: 'sdk-marketplace-plugin',
+				installation: { kind: 'configuredPlugin', name: 'demo', marketplace: 'marketplace' },
+			},
+			state: { kind: 'installed', target: { kind: 'plugin', name: 'demo' } },
+		};
+		const removed: IRecordedCustomizationMarketplaceResource[] = [];
+		const provider = new class implements ICustomizationMarketplaceInstallProvider {
+			readonly onDidChange = Event.None;
+			getInstallations() { return Promise.resolve(removed.length ? [] : [recorded]); }
+			install(): Promise<void> { throw new Error('Unexpected install'); }
+			repair(): Promise<void> { throw new Error('Unexpected repair'); }
+			async uninstall(_session: URI, installation: IRecordedCustomizationMarketplaceResource) { removed.push(installation); }
+		}();
+		const fixture = await createFixture({ enabled: true, installProvider: provider });
+		await timeout(0);
+		const state = fixture.service.getInstallState(candidate);
+		const association = fixture.service.installations.get().findByResource(candidate);
+		await fixture.service.uninstall(candidate);
+		assert.deepStrictEqual({
+			state,
+			association: association?.installationId,
+			removed: removed.map(item => item.installationId),
+			localPlugins: fixture.installedPlugins.get().length,
+			after: fixture.service.getInstallState(candidate).kind,
+		}, {
+			state: { kind: 'installed', target: { kind: 'plugin', name: 'demo' } },
+			association: 'sdk-plugin',
+			removed: ['sdk-plugin'],
+			localPlugins: 0,
+			after: 'available',
 		});
 	});
 
@@ -853,8 +1036,8 @@ suite('CustomizationMarketplaceInstallService', () => {
 		const plugin = pluginResource();
 		const mcp = mcpResource();
 		const states = [fixture.service.getInstallState(plugin).kind, fixture.service.getInstallState(mcp).kind];
-		await fixture.service.uninstall(plugin);
-		await fixture.service.uninstall(mcp);
+		await assert.rejects(fixture.service.uninstall(plugin), /identified uniquely/);
+		await assert.rejects(fixture.service.uninstall(mcp), /identified uniquely/);
 
 		assert.deepStrictEqual({
 			states,
@@ -1873,6 +2056,32 @@ suite('CustomizationMarketplaceInstallService', () => {
 			});
 		});
 
+		test('retains updated connector homepage and source links when the catalog disappears', async () => {
+			const fixture = await createFixture();
+			fixture.connectorsService.homepageOverride = 'https://amplitude.com/a/b';
+			await fixture.service.install({ ...connectorResource(), homepage: fixture.connectorsService.homepageOverride });
+			const updatedHomepage = 'https://amplitude.com/a%2Fb?query=x%26y';
+			fixture.connectorsService.homepageOverride = updatedHomepage;
+			const updated = Event.toPromise(Event.filter(fixture.service.onDidChange, () =>
+				recordedResources(fixture.service).some(resource => resource.homepage === updatedHomepage)));
+			fixture.connectorChanges.fire();
+			await updated;
+			fixture.connectorsService.catalogVisible = false;
+			fixture.connectorChanges.fire();
+			await timeout(0);
+			const recorded = recordedResources(fixture.service)[0];
+
+			assert.deepStrictEqual({
+				homepage: recorded.homepage,
+				sourceUrl: recorded.url?.toString(),
+				state: fixture.service.getInstallState(recorded).kind,
+			}, {
+				homepage: updatedHomepage,
+				sourceUrl: 'https://docs.github.com/en/copilot/concepts/customizations/copilot-connectors',
+				state: 'missing',
+			});
+		});
+
 		test('records a connector that was already connected outside this workbench', async () => {
 			const fixture = await createFixture();
 			const recorded = Event.toPromise(Event.filter(fixture.service.onDidChange, () => recordedResources(fixture.service).some(resource => resource.identifier === 'mail')));
@@ -1986,6 +2195,36 @@ suite('CustomizationMarketplaceInstallService', () => {
 				connectCalls: ['mail', 'mail'],
 				after: { kind: 'installed', target: connectorInstallationTarget },
 				recorded: ['mail'],
+			});
+		});
+
+		test('cancels a pending connector connection and restores the connect action', async () => {
+			const fixture = await createFixture();
+			const candidate = connectorResource();
+			let operationToken: CancellationToken | undefined;
+			fixture.connectorsService.onConnect = async (_name, token) => new Promise<void>((_resolve, reject) => {
+				operationToken = token;
+				const listener = token.onCancellationRequested(() => {
+					listener.dispose();
+					reject(new CancellationError());
+				});
+			});
+
+			const install = fixture.service.install(candidate);
+			const during = fixture.service.getInstallState(candidate);
+			fixture.service.cancelConnectorOperation(candidate);
+			await assert.rejects(install, isCancellationError);
+
+			assert.deepStrictEqual({
+				during,
+				cancelled: operationToken?.isCancellationRequested,
+				after: fixture.service.getInstallState(candidate),
+				recorded: recordedResources(fixture.service),
+			}, {
+				during: { kind: 'installing' },
+				cancelled: true,
+				after: { kind: 'available' },
+				recorded: [],
 			});
 		});
 
