@@ -375,7 +375,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 					return;
 				}
 				const { header, body } = deserializeStructuredCloneMessage(message);
-				this.onMessage(header, body, undefined);
+				this.onMessage(header, () => body, undefined);
 			})
 			: protocol.onMessage(message => this.onRawMessage(message));
 		this.sendResponse({ type: ResponseType.Initialize });
@@ -436,20 +436,26 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 	private onRawMessage(message: VSBuffer): void {
 		const reader = new BufferReader(message);
 		const header = deserialize(reader);
-		const body = deserialize(reader);
-		this.onMessage(header, body, message.byteLength);
+		this.onMessage(header, () => deserialize(reader), message.byteLength);
 	}
 
-	private onMessage(header: any, body: any, messageLength: number | undefined): void {
+	private onMessage(header: any, readBody: () => any, messageLength: number | undefined): void {
 		const type = header[0] as RequestType;
 
+		// An `IPCClient` attaches a `ChannelServer` and a `ChannelClient` to the
+		// same protocol, so this also receives every response meant for the
+		// client. Only decode the body of messages handled here.
 		switch (type) {
-			case RequestType.Promise:
+			case RequestType.Promise: {
+				const body = readBody();
 				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
 				return this.onPromise({ type, id: header[1], channelName: header[2], name: header[3], arg: body });
-			case RequestType.EventListen:
+			}
+			case RequestType.EventListen: {
+				const body = readBody();
 				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}: ${header[2]}.${header[3]}`, body);
 				return this.onEventListen({ type, id: header[1], channelName: header[2], name: header[3], arg: body });
+			}
 			case RequestType.PromiseCancel:
 				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.OtherSide, `${requestTypeToStr(type)}`);
 				return this.disposeActiveRequest({ type, id: header[1] });
@@ -605,7 +611,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
 					return;
 				}
 				const { header, body } = deserializeStructuredCloneMessage(message);
-				this.onMessage(header, body, undefined);
+				this.onMessage(header, () => body, undefined);
 			})
 			: protocol.onMessage(message => this.onBuffer(message));
 		this.logger = logger;
@@ -812,13 +818,15 @@ export class ChannelClient implements IChannelClient, IDisposable {
 	private onBuffer(message: VSBuffer): void {
 		const reader = new BufferReader(message);
 		const header = deserialize(reader);
-		const body = deserialize(reader);
-		this.onMessage(header, body, message.byteLength);
+		this.onMessage(header, () => deserialize(reader), message.byteLength);
 	}
 
-	private onMessage(header: any, body: any, messageLength: number | undefined): void {
+	private onMessage(header: any, readBody: () => any, messageLength: number | undefined): void {
 		const type: ResponseType = header[0];
 
+		// An `IPCClient` attaches a `ChannelClient` and a `ChannelServer` to the
+		// same protocol, so this also receives every request meant for the
+		// server. Only decode the body of messages handled here.
 		switch (type) {
 			case ResponseType.Initialize:
 				this.logger?.logIncoming(messageLength, 0, RequestInitiator.LocalSide, responseTypeToStr(type));
@@ -827,9 +835,11 @@ export class ChannelClient implements IChannelClient, IDisposable {
 			case ResponseType.PromiseSuccess:
 			case ResponseType.PromiseError:
 			case ResponseType.EventFire:
-			case ResponseType.PromiseErrorObj:
+			case ResponseType.PromiseErrorObj: {
+				const body = readBody();
 				this.logger?.logIncoming(messageLength, header[1], RequestInitiator.LocalSide, responseTypeToStr(type), body);
 				return this.onResponse({ type: header[0], id: header[1], data: body });
+			}
 		}
 	}
 

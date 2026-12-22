@@ -8,6 +8,7 @@ import { VSBuffer } from '../../../../base/common/buffer.js';
 import * as errors from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
+import { observableValue } from '../../../../base/common/observable.js';
 import { StopWatch } from '../../../../base/common/stopwatch.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IMessagePassingProtocol } from '../../../../base/parts/ipc/common/ipc.js';
@@ -74,6 +75,7 @@ export class ExtensionHostManager extends Disposable implements IExtensionHostMa
 	private readonly _extensionHost: IExtensionHost;
 	private _proxy: Promise<IExtensionHostProxy | null> | null;
 	private _hasStarted: boolean = false;
+	private readonly _isConnected = observableValue<boolean>(this, true);
 
 	public get pid(): number | null {
 		return this._extensionHost.pid;
@@ -108,6 +110,10 @@ export class ExtensionHostManager extends Disposable implements IExtensionHostMa
 
 		this._extensionHost = extensionHost;
 		this.onDidExit = this._extensionHost.onExit;
+		this._register(this._extensionHost.onExit(() => this._isConnected.set(false, undefined)));
+		if (this._extensionHost.onDidChangeConnection) {
+			this._register(this._extensionHost.onDidChangeConnection(isConnected => this._isConnected.set(isConnected, undefined)));
+		}
 
 		const startingTelemetryEvent: ExtensionHostStartupEvent = {
 			time: Date.now(),
@@ -165,6 +171,21 @@ export class ExtensionHostManager extends Disposable implements IExtensionHostMa
 
 	public async disconnect(): Promise<void> {
 		await this._extensionHost?.disconnect?.();
+	}
+
+	public async drainExtensionLocks(): Promise<void> {
+		if (!this._hasStarted) {
+			return; // an extension host that is still starting holds no lock
+		}
+		const proxy = await this._proxy;
+		if (!proxy) {
+			return;
+		}
+		try {
+			await proxy.drainExtensionLocks();
+		} catch (err) {
+			this._logService.error(err);
+		}
 	}
 
 	public override dispose(): void {
@@ -273,6 +294,7 @@ export class ExtensionHostManager extends Disposable implements IExtensionHostMa
 
 			//#region internal
 			internalExtensionService: this._internalExtensionService,
+			isConnected: this._isConnected,
 			_setExtensionHostProxy: (value: IExtensionHostProxy): void => {
 				extensionHostProxy = value;
 			},
