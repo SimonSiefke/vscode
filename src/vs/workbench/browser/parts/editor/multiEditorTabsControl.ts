@@ -157,7 +157,9 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 	};
 
 	private readonly layoutScheduler = this._register(new MutableDisposable<IScheduledMultiEditorTabsControlLayout>());
+	private readonly layoutTabsNonWrappingScheduler = this._register(new RunOnceScheduler(() => this.doLayoutTabsNonWrapping(), 50));
 	private blockRevealActiveTab: boolean | undefined;
+	private hasAddTabClipping = false;
 
 	private path: IPath = isWindows ? win32 : posix;
 
@@ -2178,8 +2180,9 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		assertReturnsDefined(this.tabsContainer).style.overflow = overflow;
 		assertReturnsDefined(this.tabsScrollbar).getDomNode().style.overflow = overflow;
 		if (!tabsWrapMultiLine) {
-			this.doLayoutTabsNonWrapping(options);
+			this.layoutTabsNonWrapping(options);
 		} else {
+			this.layoutTabsNonWrappingScheduler.cancel();
 			assertReturnsDefined(this.stickyTabsBackground).style.width = '0px';
 			this.clearConnectedTabClipping();
 		}
@@ -2534,6 +2537,16 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		addTabContainer.style.setProperty('--modern-ui-editor-tab-left-inset', `${effectiveInset}px`);
 	}
 
+	private layoutTabsNonWrapping(options?: IMultiEditorTabsControlLayoutOptions): void {
+		if (!options?.forceRevealActiveTab && !this.blockRevealActiveTab && !this.connectedTabLabels && !this.connectedTabBounds && !this.hasAddTabClipping && !this.stickyAddTabContainer) {
+			// Connected tabs and tabs behind the sticky Add Tab control need current geometry to clip their edges.
+			this.layoutTabsNonWrappingScheduler.schedule();
+			return;
+		}
+		this.layoutTabsNonWrappingScheduler.cancel();
+		this.doLayoutTabsNonWrapping(options);
+	}
+
 	private doLayoutTabsNonWrapping(options?: IMultiEditorTabsControlLayoutOptions): void {
 		const [tabsContainer, tabsScrollbar] = assertReturnsAllDefined(this.tabsContainer, this.tabsScrollbar);
 		this.updateFitTabMaxWidth(false);
@@ -2575,13 +2588,6 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			}
 		}
 
-		const activeTabAndIndex = this.tabsModel.activeEditor ? this.getTabAndIndex(this.tabsModel.activeEditor) : undefined;
-		const [activeTab, activeTabIndex] = activeTabAndIndex ?? [undefined, undefined];
-
-		// Figure out if active tab is positioned static which has an
-		// impact on whether to reveal the tab or not later
-		let activeTabPositionStatic = this.groupsView.partOptions.pinnedTabSizing !== 'normal' && typeof activeTabIndex === 'number' && this.tabsModel.isSticky(activeTabIndex);
-
 		// Special case: we have sticky tabs but the available space for showing tabs
 		// is little enough that we need to disable sticky tabs sticky positioning
 		// so that tabs can be scrolled at naturally.
@@ -2591,12 +2597,15 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 
 			availableTabsContainerWidth = visibleEditorTabsWidth;
 			stickyTabsWidth = 0;
-			activeTabPositionStatic = false;
 		} else {
 			tabsContainer.classList.remove('disable-sticky-tabs');
 		}
 		assertReturnsDefined(this.stickyTabsBackground).style.width = `${stickyTabsWidth}px`;
 		this.connectedTabOverflowEdge?.classList.toggle('connected-tab-adjacent-sticky', stickyTabsWidth > 0);
+
+		const activeTabAndIndex = this.tabsModel.activeEditor ? this.getTabAndIndex(this.tabsModel.activeEditor) : undefined;
+		const [activeTab, activeTabIndex] = activeTabAndIndex ?? [undefined, undefined];
+		const activeTabPositionStatic = this.groupsView.partOptions.pinnedTabSizing !== 'normal' && typeof activeTabIndex === 'number' && this.tabsModel.isSticky(activeTabIndex) && stickyTabsWidth > 0;
 
 		this.clearConnectedTabClipping();
 		const activeTabFill = activeTab?.firstElementChild;
@@ -2650,16 +2659,20 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		});
 		this.updateConnectedTabClipping(tabsScrollbar.getScrollPosition().scrollLeft);
 		const dimensionsChanged = oldVisibleTabsWidth !== visibleTabsWidth || oldAllTabsWidth !== allTabsWidth;
+		if (this.blockRevealActiveTab) {
+			this.layoutTabsNonWrappingScheduler.cancel();
+			this.blockRevealActiveTab = false;
+			return;
+		}
+
 
 		// Revealing the active tab is skipped under some conditions:
 		if (
-			this.blockRevealActiveTab ||							// explicitly disabled
 			typeof activeTabPosX !== 'number' ||					// invalid dimension
 			typeof activeTabWidth !== 'number' ||					// invalid dimension
 			activeTabPositionStatic ||								// static tab (sticky)
-			(!dimensionsChanged && !options?.forceRevealActiveTab) 	// dimensions did not change and we have low layout priority (https://github.com/microsoft/vscode/issues/133631)
+			(!dimensionsChanged && !options?.forceRevealActiveTab)	// dimensions did not change
 		) {
-			this.blockRevealActiveTab = false;
 			return;
 		}
 
@@ -2746,6 +2759,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		this.connectedTabOverflowEdge?.style.removeProperty('--modern-ui-connected-tab-overflow-top-border');
 		this.connectedTabOverflowEdge?.style.removeProperty('--modern-ui-connected-tab-overflow-top-background');
 		this.connectedTabBounds = undefined;
+		this.hasAddTabClipping = false;
 		this.forEachTab((_editor, _index, tab) => {
 			tab.style.removeProperty('clip-path');
 			tab.classList.remove('connected-tab-add-clipped');
@@ -2767,6 +2781,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 				const bounds = tab.getBoundingClientRect();
 				clipping.push({ tab, clipped: Math.max(0, (rtl ? viewportEdge - bounds.left : bounds.right - viewportEdge) / scale) });
 			});
+			this.hasAddTabClipping = clipping.some(({ clipped }) => clipped > 0);
 			if (this.connectedTabBounds) {
 				const activeLeft = this.connectedTabBounds.tab.getBoundingClientRect().left;
 				const leftShoulderFits = activeLeft - this.connectedTabBounds.shoulderExtent * scale >= addBounds.right;
@@ -2787,6 +2802,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 				tab.classList.toggle('connected-tab-add-clipped', clipped > 0);
 			}
 		} else {
+			this.hasAddTabClipping = false;
 			if (this.connectedTabBounds) {
 				const viewportRight = (this.addTabContainer?.offsetWidth ?? 0) === 0 && this.tabsContainer ? this.tabsContainer.offsetWidth : this.connectedTabBounds.viewportRight;
 				this.connectedTabBounds.overflowEdge.style.left = `${this.connectedTabBounds.viewportLeft}px`;
