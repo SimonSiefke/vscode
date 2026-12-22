@@ -34,10 +34,14 @@ import { IConfigurationService } from '../../../../../platform/configuration/com
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IDialogService, IConfirmationResult } from '../../../../../platform/dialogs/common/dialogs.js';
 import { IAgentHostTerminalService } from '../../../../../workbench/contrib/terminal/browser/agentHostTerminalService.js';
-import { ISessionsService } from '../../../../services/sessions/browser/sessionsService.js';
-import { ISessionsProvidersService } from '../../../../services/sessions/browser/sessionsProvidersService.js';
-import { IActiveSession, ISessionsManagementService } from '../../../../services/sessions/common/sessionsManagement.js';
-import { ISession } from '../../../../services/sessions/common/session.js';
+import { ICustomViewDescriptor, ICustomViewService } from '../../../../../workbench/contrib/sessions/browser/customView.js';
+import { ISessionsProvidersService } from '../../../../../workbench/contrib/sessions/browser/sessionsProvidersService.js';
+import { ISessionsManagementService } from '../../../../../workbench/contrib/sessions/common/sessionsManagement.js';
+import { sessionHostServiceOf } from '../../../../../workbench/contrib/sessions/test/browser/sessionHostTestUtils.js';
+import { ISessionHostService } from '../../../../../workbench/services/sessions/browser/sessionHost.js';
+import { ISession } from '../../../../../workbench/services/sessions/common/session.js';
+import { IViewsService } from '../../../../../workbench/services/views/common/viewsService.js';
+import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 
 suite('Sessions - terminal editor ownership', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -114,7 +118,13 @@ suite('Sessions - terminal editor ownership', () => {
 		const pending: Promise<void>[] = [];
 		const queuedInstances: ITerminalInstance[] = [];
 		const editorService = instantiationService.invokeFunction(accessor => accessor.get(IEditorService));
-		const closeTerminal = Reflect.get(SessionsTerminalContribution.prototype, '_closeTerminal') as (this: { _terminalService: TerminalService; _editorService: IEditorService }, instance: ITerminalInstance) => Promise<void>;
+		const closeTerminal = Reflect.get(SessionsTerminalContribution.prototype, '_closeTerminal') as (this: object, instance: ITerminalInstance) => Promise<void>;
+		const closeOwner = Object.assign(Object.create(SessionsTerminalContribution.prototype), {
+			_terminalService: terminals,
+			_editorService: editorService,
+			_chatWindowTerminalIds: new Set<number>(),
+			_pendingEditorTerminalCloses: new Map<number, number>(),
+		});
 		try {
 			for (let i = 0; i < 37; i++) {
 				const queued = makeInstance(i + 2);
@@ -124,7 +134,7 @@ suite('Sessions - terminal editor ownership', () => {
 				const input = editors.getInputFromResource(queued.resource);
 				assert.deepStrictEqual([editors.instances.length, trackedInputs.size, trackedDisposables.size], [2, 2, 2]);
 				// Exercise the contribution close path against the actual terminal and input owners.
-				await closeTerminal.call({ _terminalService: terminals, _editorService: editorService }, queued);
+				await closeTerminal.call(closeOwner, queued);
 				assert.strictEqual(input.isDisposed(), true);
 				assert.strictEqual(input.terminalInstance, undefined);
 
@@ -183,37 +193,45 @@ suite('Sessions - terminal editor ownership', () => {
 		return { instantiationService, part, editorService, editors, terminals, resolver, missingInputRequests: () => missingInputRequests };
 	}
 
-	for (const trigger of ['discard', 'remove', 'archive'] as const) {
+	function createContribution(instantiationService: TestInstantiationService): SessionsTerminalContribution {
+		instantiationService.stub(ISessionsManagementService, new class extends mock<ISessionsManagementService>() {
+			override readonly onDidReplaceNewDraftSession = Event.None;
+			override readonly onDidDiscardNewSession = Event.None;
+			override readonly onDidReplaceSession = Event.None;
+			override readonly onDidChangeSessions = Event.None;
+			override getSessions(): ISession[] { return []; }
+		});
+		instantiationService.stub(ISessionHostService, sessionHostServiceOf(store, { mainWindowActiveSession: constObservable(undefined), gridShown: constObservable([]), windowSessions: constObservable([]) }));
+		instantiationService.stub(ISessionsProvidersService, new class extends mock<ISessionsProvidersService>() {
+			override getProvider(): undefined { return undefined; }
+		});
+		instantiationService.stub(IAgentHostTerminalService, new class extends mock<IAgentHostTerminalService>() {
+			override readonly profiles = constObservable<never[]>([]);
+			override setDefaultCwd(): void { }
+			override getAgentHostAddress(): undefined { return undefined; }
+		});
+		instantiationService.stub(ICustomViewService, new class extends mock<ICustomViewService>() {
+			override readonly activeCustomView = constObservable<ICustomViewDescriptor | undefined>(undefined);
+		});
+		instantiationService.stub(IViewsService, new class extends mock<IViewsService>() {
+			override readonly onDidChangeViewVisibility = Event.None;
+			override isViewVisible(): boolean { return false; }
+		});
+		return store.add(instantiationService.createInstance(SessionsTerminalContribution));
+	}
+
+	for (const trigger of ['remove', 'archive'] as const) {
 		test(`disposes background editor terminal before disposed input leaves group: ${trigger}`, async () => {
 			const owners = await createRealEditorOwners();
 			const { instantiationService, editorService, editors, terminals } = owners;
-			instantiationService.stub(ISessionsManagementService, new class extends mock<ISessionsManagementService>() {
-				override readonly onDidReplaceNewDraftSession = Event.None;
-				override readonly onDidDiscardNewSession = Event.None;
-				override readonly onDidReplaceSession = Event.None;
-				override readonly onDidChangeSessions = Event.None;
-				override getSessions(): ISession[] { return []; }
-			});
-			instantiationService.stub(ISessionsService, new class extends mock<ISessionsService>() {
-				override readonly activeSession = constObservable<IActiveSession | undefined>(undefined);
-			});
-			instantiationService.stub(ISessionsProvidersService, new class extends mock<ISessionsProvidersService>() {
-				override getProvider(): undefined { return undefined; }
-			});
-			instantiationService.stub(IAgentHostTerminalService, new class extends mock<IAgentHostTerminalService>() {
-				override readonly profiles = constObservable<never[]>([]);
-				override setDefaultCwd(): void { }
-				override getAgentHostAddress(): undefined { return undefined; }
-			});
-			const contribution = store.add(instantiationService.createInstance(SessionsTerminalContribution));
+			const contribution = createContribution(instantiationService);
 			const sessionId = `test:stale-background-${trigger}`;
 			const instance = makeInstance(901); // No child processes: no real veto/confirmation in this case.
 			const other = trigger === 'remove' ? makeInstance(902) : undefined;
 			const sessionTerminals = Reflect.get(contribution, '_sessionTerminals') as Map<string, Set<number>>;
 			const scopes = Reflect.get(contribution, '_trackedTerminalScopes') as Map<number, { sessionId: string; key: string; agentHostAddress: string | undefined }>;
-			const standalone = Reflect.get(contribution, '_standaloneTerminalIds') as Set<number>;
 			const reservations = Reflect.get(contribution, '_pendingEditorTerminalCloses') as Map<number, number>;
-			const closeForSession = Reflect.get(contribution, '_closeTerminalsForSession') as (sessionId: string, reason: string, protectActive?: boolean) => Promise<void>;
+			const closeForSession = Reflect.get(contribution, '_closeTerminalsForSession') as (sessionId: string, reason: string) => Promise<void>;
 			const closeArchived = Reflect.get(contribution, '_closeArchivedSessionTerminals') as (session: ISession) => Promise<void>;
 			const archivedIds = Reflect.get(contribution, '_archivedSessionIds') as Set<string>;
 			const session = new class extends mock<ISession>() {
@@ -230,7 +248,7 @@ suite('Sessions - terminal editor ownership', () => {
 					terminals.setActiveInstance(other); // Ordinary removal intentionally protects the active terminal.
 				}
 				sessionTerminals.set(sessionId, new Set([instance.instanceId]));
-				scopes.set(instance.instanceId, { sessionId, key: '/draft', agentHostAddress: undefined });
+				scopes.set(instance.instanceId, { sessionId, key: '/session', agentHostAddress: undefined });
 
 				// Both calls below must stay in the SAME task: do not await onDidCloseEditor,
 				// tick(), timeout() or a mutation between detachment and cleanup invocation.
@@ -245,20 +263,19 @@ suite('Sessions - terminal editor ownership', () => {
 					archivedIds.add(sessionId);
 					cleanup = closeArchived.call(contribution, session);
 				} else {
-					cleanup = closeForSession.call(contribution, sessionId, `test ${trigger}`, trigger !== 'discard');
+					cleanup = closeForSession.call(contribution, sessionId, `test ${trigger}`);
 				}
 				await cleanup;
 				await timeout(0); // Drain delayed model cleanup only AFTER invoking the path under test.
 				assert.deepStrictEqual({
 					disposed: instance.isDisposed,
-					standalone: standalone.has(instance.instanceId),
 					tracked: sessionTerminals.has(sessionId),
 					scope: scopes.has(instance.instanceId),
 					reservations: reservations.size,
 					managed: editors.instances.includes(instance),
 					terminal: terminals.instances.includes(instance),
 					editorLocations: editorService.findEditors(instance.resource).length,
-				}, { disposed: true, standalone: false, tracked: false, scope: false, reservations: 0, managed: false, terminal: false, editorLocations: 0 });
+				}, { disposed: true, tracked: false, scope: false, reservations: 0, managed: false, terminal: false, editorLocations: 0 });
 			} finally {
 				await cleanup;
 				for (const { editor, groupId } of editorService.findEditors(instance.resource)) {
@@ -292,35 +309,17 @@ suite('Sessions - terminal editor ownership', () => {
 					let promptCount = 0;
 					const confirmDialog = sinon.stub(dialogService, 'confirm').callsFake(async () => {
 						const index = promptCount++;
-						assert.ok(promptResults[index], 'each draft terminal should request exactly one editor confirmation');
+						assert.ok(promptResults[index], 'each session terminal should request exactly one editor confirmation');
 						await promptEntered[index].complete();
 						return promptResults[index].p;
 					});
-					instantiationService.stub(ISessionsManagementService, new class extends mock<ISessionsManagementService>() {
-						override readonly onDidReplaceNewDraftSession = Event.None;
-						override readonly onDidDiscardNewSession = Event.None;
-						override readonly onDidReplaceSession = Event.None;
-						override readonly onDidChangeSessions = Event.None;
-						override getSessions(): ISession[] { return []; }
-					});
-					instantiationService.stub(ISessionsService, new class extends mock<ISessionsService>() {
-						override readonly activeSession = constObservable<IActiveSession | undefined>(undefined);
-					});
-					instantiationService.stub(ISessionsProvidersService, new class extends mock<ISessionsProvidersService>() {
-						override getProvider(): undefined { return undefined; }
-					});
-					instantiationService.stub(IAgentHostTerminalService, new class extends mock<IAgentHostTerminalService>() {
-						override readonly profiles = constObservable<never[]>([]);
-						override setDefaultCwd(): void { }
-						override getAgentHostAddress(): undefined { return undefined; }
-					});
-					const contribution = store.add(instantiationService.createInstance(SessionsTerminalContribution));
+					const contribution = createContribution(instantiationService);
 					const sessionTerminals = Reflect.get(contribution, '_sessionTerminals') as Map<string, Set<number>>;
 					const scopes = Reflect.get(contribution, '_trackedTerminalScopes') as Map<number, { sessionId: string; key: string; agentHostAddress: string | undefined }>;
-					const standalone = Reflect.get(contribution, '_standaloneTerminalIds') as Set<number>;
-					const draftId = 'test:confirming-draft';
+					const archivedIds = Reflect.get(contribution, '_archivedSessionIds') as Set<string>;
+					const closingId = 'test:confirming-session';
 					const incomingId = 'test:incoming';
-					const draftTerminals = Array.from({ length: siblingCount }, (_, index) => makeInstance(801 + index, true));
+					const sessionInstances = Array.from({ length: siblingCount }, (_, index) => makeInstance(801 + index, true));
 					const incoming = makeInstance(810);
 					const originalInputs: TerminalEditorInput[] = [];
 					const trackedInputs = Reflect.get(editors, '_editorInputs') as Map<string, TerminalEditorInput>;
@@ -336,20 +335,28 @@ suite('Sessions - terminal editor ownership', () => {
 						}
 						await realShow(instance, suppressSetActive);
 					});
-					const closeDraft = Reflect.get(contribution, '_closeTerminalsForSession') as (sessionId: string, reason: string, protectActive: boolean) => Promise<void>;
-					const updateVisibility = Reflect.get(contribution, '_updateTerminalVisibility') as (session: ISession, key: string, address: string | undefined, forceIds: number[]) => Promise<void>;
-					const incomingSession = new class extends mock<ISession>() { override readonly sessionId = incomingId; };
+					const closeArchived = Reflect.get(contribution, '_closeArchivedSessionTerminals') as (session: ISession) => Promise<void>;
+					const updateVisibility = Reflect.get(contribution, '_updateTerminalVisibility') as (session: ISession, key: string, address: string | undefined, forceIds: number[], generation: number) => Promise<void>;
+					const incomingSession = new class extends mock<ISession>() {
+						override readonly sessionId = incomingId;
+						override readonly isArchived = constObservable(false);
+					};
+					const closingSession = new class extends mock<ISession>() {
+						override readonly sessionId = closingId;
+						override readonly workspace = constObservable<undefined>(undefined);
+						override readonly isArchived = constObservable(true);
+					};
 					let closing = Promise.resolve();
 					let visibility = Promise.resolve();
 					try {
-						for (const instance of draftTerminals) {
+						for (const instance of sessionInstances) {
 							await editors.openEditor(instance);
 							originalInputs.push(editors.getInputFromResource(instance.resource));
-							scopes.set(instance.instanceId, { sessionId: draftId, key: '/draft', agentHostAddress: undefined });
+							scopes.set(instance.instanceId, { sessionId: closingId, key: '/session', agentHostAddress: undefined });
 						}
 						await editors.openEditor(incoming);
 						scopes.set(incoming.instanceId, { sessionId: incomingId, key: '/incoming', agentHostAddress: undefined });
-						sessionTerminals.set(draftId, new Set(draftTerminals.map(instance => instance.instanceId)));
+						sessionTerminals.set(closingId, new Set(sessionInstances.map(instance => instance.instanceId)));
 						sessionTerminals.set(incomingId, new Set([incoming.instanceId]));
 						const incomingInput = editors.getInputFromResource(incoming.resource);
 						const incomingClosed = Event.toPromise(Event.filter(editorService.onDidCloseEditor, event => event.editor === incomingInput));
@@ -357,21 +364,22 @@ suite('Sessions - terminal editor ownership', () => {
 						await incomingClosed;
 						await editorService.openEditor(originalInputs[0], { pinned: true });
 						if (visibilityStartedFirst) {
-							visibility = updateVisibility.call(contribution, incomingSession, '/incoming', undefined, []);
-							// Reaching toShow means every old draft terminal has already entered toHide.
+							visibility = updateVisibility.call(contribution, incomingSession, '/incoming', undefined, [], 0);
+							// Reaching toShow means every old session terminal has already entered toHide.
 							await visibilityEntered.p;
 						}
-						closing = closeDraft.call(contribution, draftId, 'test draft discarded', false);
+						archivedIds.add(closingId);
+						closing = closeArchived.call(contribution, closingSession);
 						const closeObserved = closing.then(() => ({ kind: 'closed' as const }), error => ({ kind: 'error' as const, error }));
 						const first = await Promise.race([promptEntered[0].p.then(() => ({ kind: 'prompt' as const })), closeObserved]);
 						assert.deepStrictEqual(first, { kind: 'prompt' });
 						if (!visibilityStartedFirst) {
-							visibility = updateVisibility.call(contribution, incomingSession, '/incoming', undefined, []);
+							visibility = updateVisibility.call(contribution, incomingSession, '/incoming', undefined, [], 0);
 							await visibilityEntered.p;
 						}
 						await releaseVisibility.complete();
 						await visibility;
-						const pendingState = draftTerminals.map((instance, index) => ({
+						const pendingState = sessionInstances.map((instance, index) => ({
 							live: !instance.isDisposed,
 							inputLive: !originalInputs[index].isDisposed(),
 							sameInput: trackedInputs.get(instance.resource.path) === originalInputs[index],
@@ -390,8 +398,8 @@ suite('Sessions - terminal editor ownership', () => {
 						assert.deepStrictEqual({
 							pendingState,
 							promptCount,
-							draftOwner: sessionTerminals.has(draftId),
-							terminals: draftTerminals.map((instance, index) => ({
+							tracked: sessionTerminals.has(closingId),
+							terminals: sessionInstances.map((instance, index) => ({
 								live: !instance.isDisposed,
 								inputLive: !originalInputs[index].isDisposed(),
 								sameInput: trackedInputs.get(instance.resource.path) === originalInputs[index],
@@ -401,15 +409,14 @@ suite('Sessions - terminal editor ownership', () => {
 								inputOwner: trackedInputs.has(instance.resource.path),
 								listenerOwner: trackedDisposables.has(instance.resource.path),
 								openEditors: editorService.findEditors(instance.resource).length,
-								standalone: standalone.has(instance.instanceId),
 								scope: scopes.has(instance.instanceId),
 							})),
 							incomingLive: !incoming.isDisposed,
 						}, {
-							pendingState: draftTerminals.map(() => ({ live: true, inputLive: true, sameInput: true, attached: true, foreground: true })),
+							pendingState: sessionInstances.map(() => ({ live: true, inputLive: true, sameInput: true, attached: true, foreground: true })),
 							promptCount: siblingCount,
-							draftOwner: false,
-							terminals: draftTerminals.map(() => ({ live: !confirmed, inputLive: !confirmed, sameInput: !confirmed, liveInputAttachment: !confirmed, foreground: !confirmed, managed: !confirmed, inputOwner: !confirmed, listenerOwner: !confirmed, openEditors: confirmed ? 0 : 1, standalone: !confirmed, scope: false })),
+							tracked: !confirmed,
+							terminals: sessionInstances.map(() => ({ live: !confirmed, inputLive: !confirmed, sameInput: !confirmed, liveInputAttachment: !confirmed, foreground: !confirmed, managed: !confirmed, inputOwner: !confirmed, listenerOwner: !confirmed, openEditors: confirmed ? 0 : 1, scope: !confirmed })),
 							incomingLive: true,
 						});
 					} finally {
@@ -421,7 +428,7 @@ suite('Sessions - terminal editor ownership', () => {
 						await Promise.allSettled(opening.returnValues);
 						pendingShow.restore();
 						confirmDialog.restore();
-						for (const instance of [...draftTerminals, incoming]) {
+						for (const instance of [...sessionInstances, incoming]) {
 							for (const { editor, groupId } of editorService.findEditors(instance.resource)) {
 								await editor.revert(groupId);
 							}
