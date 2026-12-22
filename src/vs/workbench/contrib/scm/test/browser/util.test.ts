@@ -21,7 +21,7 @@ suite('SCM connectPrimaryMenu', () => {
 
 	for (const isHiddenByDefault of [false, true]) {
 		test(`reports visibility changes with hidden by default = ${isHiddenByDefault}`, async () => {
-			const clock = sinon.useFakeTimers();
+			const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 			const menuId = new MenuId(`scm/visibility/${generateUuid()}`);
 			disposables.add(MenuRegistry.appendMenuItem(menuId, {
 				command: { id: 'scm.test', title: 'SCM Test' }, group: 'navigation', isHiddenByDefault
