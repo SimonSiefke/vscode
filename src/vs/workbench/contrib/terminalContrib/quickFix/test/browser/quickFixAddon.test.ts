@@ -159,7 +159,7 @@ suite('QuickFixAddon', () => {
 					description: { ...nullExtensionDescription, enabledApiProposals: ['terminalQuickFixProvider'] },
 					value: contributions,
 					collector: new ExtensionMessageCollector(() => { }, nullExtensionDescription, 'terminalQuickFixes')
-				}], { added: [], removed: [] });
+				}], { added: [], removed: [], updated: [] });
 				return store.add(toDisposable(() => { }));
 			});
 			store.add(toDisposable(() => handlerStub.restore()));
