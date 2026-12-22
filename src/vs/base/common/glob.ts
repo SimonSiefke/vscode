@@ -323,6 +323,12 @@ export interface IGlobOptions {
 	 * Whether glob pattern matching should be case insensitive.
 	 */
 	ignoreCase?: boolean;
+
+	/**
+	 * Whether parsed patterns should be cached. Disable this when the caller
+	 * owns the parsed pattern for its entire lifetime. Defaults to `true`.
+	 */
+	useCache?: boolean;
 }
 
 interface IGlobOptionsInternal extends IGlobOptions {
@@ -399,7 +405,7 @@ function parsePattern(arg1: string | IRelativePattern, options: IGlobOptions, ca
 	};
 
 	// Check cache
-	const patternKey = pattern.length <= MAX_REGEX_LENGTH && (cacheKey === undefined || cacheKey.length <= MAX_REGEX_LENGTH)
+	const patternKey = options.useCache !== false && pattern.length <= MAX_REGEX_LENGTH && (cacheKey === undefined || cacheKey.length <= MAX_REGEX_LENGTH)
 		? `${cacheKey === undefined ? `default:${pattern}` : `custom:${cacheKey}`}_${!!options.trimForExclusions}_${ignoreCase}`
 		: undefined;
 	if (patternKey !== undefined) {
