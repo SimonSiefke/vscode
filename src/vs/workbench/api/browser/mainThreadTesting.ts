@@ -75,11 +75,10 @@ export class MainThreadTesting extends Disposable implements MainThreadTestingSh
 					this.proxy.$publishTestResults([serialized]);
 				}
 			} else if ('removed' in evt) {
-				evt.removed.forEach(r => {
-					if (r instanceof LiveTestResult) {
-						this.proxy.$disposeRun(r.id);
-					}
-				});
+				const runIds = evt.removed.filter(r => r instanceof LiveTestResult).map(r => r.id);
+				if (runIds.length) {
+					this.proxy.$disposeRuns(runIds);
+				}
 			}
 		}));
 	}

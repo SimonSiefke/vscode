@@ -55,7 +55,7 @@ export class ExtHostTesting extends Disposable implements ExtHostTestingShape {
 	declare readonly _serviceBrand: undefined;
 
 	/** Bounded to the same 32 snapshots exposed through results. */
-	private readonly testResultInternalIDs = new Map<vscode.TestRunResult, string>();
+	protected readonly testResultInternalIDs = new Map<vscode.TestRunResult, string>();
 	private readonly resultsChangedEmitter = this._register(new Emitter<void>());
 	protected readonly controllers = new Map</* controller ID */ string, ControllerInfo>();
 	private readonly proxy: MainThreadTestingShape;
@@ -353,11 +353,15 @@ export class ExtHostTesting extends Disposable implements ExtHostTestingShape {
 	/**
 	 * @inheritdoc
 	 */
-	async $disposeRun(runId: string) {
-		this.runTracker.disposeTestRun(runId);
+	async $disposeRuns(runIds: string[]) {
+		for (const runId of runIds) {
+			this.runTracker.disposeTestRun(runId);
+		}
 
+		// Remove all runs before firing, so that listeners don't see an older run as the latest result.
+		const disposed = new Set<string | undefined>(runIds);
 		const remainingResults = this.results.filter(result => {
-			if (this.testResultInternalIDs.get(result) !== runId) {
+			if (!disposed.has(this.testResultInternalIDs.get(result))) {
 				return true;
 			}
 			this.testResultInternalIDs.delete(result);

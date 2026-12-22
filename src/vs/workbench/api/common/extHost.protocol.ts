@@ -3914,8 +3914,8 @@ export interface ExtHostTestingShape {
 	$expandTest(testId: string, levels: number): Promise<void>;
 	/** Requests coverage details for a test run. Errors if not available. */
 	$getCoverageDetails(coverageId: string, testId: string | undefined, token: CancellationToken): Promise<CoverageDetails.Serialized[]>;
-	/** Disposes resources associated with a test run. */
-	$disposeRun(runId: string): void;
+	/** Disposes resources associated with test runs that were removed together. */
+	$disposeRuns(runIds: string[]): void;
 	/** Configures a test run config. */
 	$configureRunProfile(controllerId: string, configId: number): void;
 	/** Asks the controller to refresh its tests */
