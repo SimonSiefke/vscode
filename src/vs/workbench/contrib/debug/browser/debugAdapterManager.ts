@@ -123,7 +123,7 @@ export class AdapterManager extends Disposable implements IAdapterManager {
 					existing.merge(rawAdapter, extension.description);
 				} else {
 					const debuggerContribution = this.instantiationService.createInstance(Debugger, this, rawAdapter, extension.description);
-					debuggerContribution.when?.keys().forEach(key => this.debuggerWhenKeys.add(key));
+					debuggerContribution.when?.collectKeys(this.debuggerWhenKeys);
 					this.debuggers.push(debuggerContribution);
 				}
 			};
