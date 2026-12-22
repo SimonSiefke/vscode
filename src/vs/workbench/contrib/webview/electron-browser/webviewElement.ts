@@ -65,7 +65,7 @@ export class ElectronWebviewElement extends WebviewElement {
 
 		this._webviewKeyboardHandler = new WindowIgnoreMenuShortcutsManager(configurationService, mainProcessService, _nativeHostService);
 
-		this._webviewMainService = ProxyChannel.toService<IWebviewManagerService>(mainProcessService.getChannel('webview'));
+		this._webviewMainService = ProxyChannel.toService<IWebviewManagerService>(mainProcessService.getStructuredCloneChannel('webview'), { enableMarshalling: false });
 
 		if (initInfo.options.enableFindWidget) {
 			this._register(this.onDidHtmlChange((newContent) => {

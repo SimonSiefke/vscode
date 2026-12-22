@@ -45,8 +45,8 @@ export abstract class AbstractDiskFileSystemProviderChannel<T> extends Disposabl
 			case 'close': return this.close(args[0] as number) as Promise<TResult>;
 			case 'read': return this.read(args[0] as number, args[1] as number, args[2] as number) as Promise<TResult>;
 			case 'readFile': return this.readFile(uriTransformer, args[0] as UriComponents, args[1] as IFileAtomicReadOptions, cancellationToken) as Promise<TResult>;
-			case 'write': return this.write(args[0] as number, args[1] as number, args[2] as VSBuffer, args[3] as number, args[4] as number) as Promise<TResult>;
-			case 'writeFile': return this.writeFile(uriTransformer, args[0] as UriComponents, args[1] as VSBuffer, args[2] as IFileWriteOptions) as Promise<TResult>;
+			case 'write': return this.write(args[0] as number, args[1] as number, args[2], args[3] as number, args[4] as number) as Promise<TResult>;
+			case 'writeFile': return this.writeFile(uriTransformer, args[0] as UriComponents, args[1], args[2] as IFileWriteOptions) as Promise<TResult>;
 			case 'rename': return this.rename(uriTransformer, args[0] as UriComponents, args[1] as UriComponents, args[2] as IFileOverwriteOptions) as Promise<TResult>;
 			case 'renameFileAtomic': return this.renameFileAtomic(uriTransformer, args[0] as UriComponents, args[1] as UriComponents, args[2] as IFileOverwriteOptions) as Promise<TResult>;
 			case 'copy': return this.copy(uriTransformer, args[0] as UriComponents, args[1] as UriComponents, args[2] as IFileOverwriteOptions) as Promise<TResult>;
@@ -75,6 +75,21 @@ export abstract class AbstractDiskFileSystemProviderChannel<T> extends Disposabl
 
 	protected abstract transformIncoming(uriTransformer: IURITransformer, _resource: UriComponents, supportVSCodeResource?: boolean): URI;
 
+	/**
+	 * Converts file contents to what is sent to the client. Subclasses on a
+	 * structured-clone connection send `Uint8Array` instead of `VSBuffer`.
+	 */
+	protected toIpcBytes(bytes: Uint8Array): unknown {
+		return VSBuffer.wrap(bytes);
+	}
+
+	/**
+	 * Converts file contents received from the client, see {@link toIpcBytes}.
+	 */
+	protected fromIpcBytes(bytes: unknown): Uint8Array {
+		return (bytes as VSBuffer).buffer;
+	}
+
 	//#region File Metadata Resolving
 
 	private stat(uriTransformer: IURITransformer, _resource: UriComponents): Promise<IStat> {
@@ -99,20 +114,20 @@ export abstract class AbstractDiskFileSystemProviderChannel<T> extends Disposabl
 
 	//#region File Reading/Writing
 
-	private async readFile(uriTransformer: IURITransformer, _resource: UriComponents, opts?: IFileAtomicReadOptions, token?: CancellationToken): Promise<VSBuffer> {
+	private async readFile(uriTransformer: IURITransformer, _resource: UriComponents, opts?: IFileAtomicReadOptions, token?: CancellationToken): Promise<unknown> {
 		const resource = this.transformIncoming(uriTransformer, _resource, true);
 
 		// The token cancels when the client goes away, which stops waiting for a named pipe
 		const buffer = await this.provider.readFile(resource, opts, token);
 
-		return VSBuffer.wrap(buffer);
+		return this.toIpcBytes(buffer);
 	}
 
-	private onReadFileStream(uriTransformer: IURITransformer, _resource: URI, opts: IFileReadStreamOptions): Event<ReadableStreamEventPayload<VSBuffer>> {
+	private onReadFileStream(uriTransformer: IURITransformer, _resource: URI, opts: IFileReadStreamOptions): Event<ReadableStreamEventPayload<unknown>> {
 		const resource = this.transformIncoming(uriTransformer, _resource, true);
 		const cts = new CancellationTokenSource();
 
-		const emitter = new Emitter<ReadableStreamEventPayload<VSBuffer>>({
+		const emitter = new Emitter<ReadableStreamEventPayload<unknown>>({
 			onDidRemoveLastListener: () => {
 
 				// Ensure to cancel the read operation when there is no more
@@ -123,7 +138,7 @@ export abstract class AbstractDiskFileSystemProviderChannel<T> extends Disposabl
 
 		const fileStream = this.provider.readFileStream(resource, opts, cts.token);
 		listenStream(fileStream, {
-			onData: chunk => emitter.fire(VSBuffer.wrap(chunk)),
+			onData: chunk => emitter.fire(this.toIpcBytes(chunk)),
 			// Events are serialized as JSON, which would drop the message of an `Error`
 			onError: error => emitter.fire(transformErrorForSerialization(error)),
 			onEnd: () => {
@@ -140,10 +155,10 @@ export abstract class AbstractDiskFileSystemProviderChannel<T> extends Disposabl
 		return emitter.event;
 	}
 
-	private writeFile(uriTransformer: IURITransformer, _resource: UriComponents, content: VSBuffer, opts: IFileWriteOptions): Promise<void> {
+	private writeFile(uriTransformer: IURITransformer, _resource: UriComponents, content: unknown, opts: IFileWriteOptions): Promise<void> {
 		const resource = this.transformIncoming(uriTransformer, _resource);
 
-		return this.provider.writeFile(resource, content.buffer, opts);
+		return this.provider.writeFile(resource, this.fromIpcBytes(content), opts);
 	}
 
 	private open(uriTransformer: IURITransformer, _resource: UriComponents, opts: IFileOpenOptions): Promise<number> {
@@ -156,16 +171,16 @@ export abstract class AbstractDiskFileSystemProviderChannel<T> extends Disposabl
 		return this.provider.close(fd);
 	}
 
-	private async read(fd: number, pos: number, length: number): Promise<[VSBuffer, number]> {
+	private async read(fd: number, pos: number, length: number): Promise<[unknown, number]> {
 		const buffer = VSBuffer.alloc(length);
 		const bufferOffset = 0; // offset is 0 because we create a buffer to read into for each call
 		const bytesRead = await this.provider.read(fd, pos, buffer.buffer, bufferOffset, length);
 
-		return [buffer, bytesRead];
+		return [this.toIpcBytes(buffer.buffer), bytesRead];
 	}
 
-	private write(fd: number, pos: number, data: VSBuffer, offset: number, length: number): Promise<number> {
-		return this.provider.write(fd, pos, data.buffer, offset, length);
+	private write(fd: number, pos: number, data: unknown, offset: number, length: number): Promise<number> {
+		return this.provider.write(fd, pos, this.fromIpcBytes(data), offset, length);
 	}
 
 	//#endregion
@@ -306,17 +321,23 @@ export abstract class AbstractSessionFileWatcher extends Disposable implements I
 		this.registerListeners(sessionEmitter);
 	}
 
+	/**
+	 * Converts file changes to what is sent to the client. Subclasses on a
+	 * structured-clone connection send resources as strings.
+	 */
+	protected toIpcFileChanges(events: readonly IFileChange[]): unknown[] {
+		return events.map(e => ({
+			resource: this.uriTransformer.transformOutgoingURI(e.resource),
+			type: e.type,
+			cId: e.cId
+		}));
+	}
+
 	private registerListeners(sessionEmitter: Emitter<IFileChange[] | string>): void {
 		const localChangeEmitter = this._register(new Emitter<readonly IFileChange[]>());
 
 		this._register(localChangeEmitter.event((events) => {
-			sessionEmitter.fire(
-				events.map(e => ({
-					resource: this.uriTransformer.transformOutgoingURI(e.resource),
-					type: e.type,
-					cId: e.cId
-				}))
-			);
+			sessionEmitter.fire(this.toIpcFileChanges(events) as IFileChange[]);
 		}));
 
 		this._register(this.fileWatcher.onDidChangeFile(events => localChangeEmitter.fire(events)));

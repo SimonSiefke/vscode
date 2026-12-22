@@ -8,6 +8,8 @@ import { IServerChannel, ProxyChannel } from '../../../base/parts/ipc/common/ipc
 import { IDevContainerAgentHostMainService } from './devContainerAgentHost.js';
 
 /** Delivers sandbox support, user state and connect failure facts without buffering, so they arrive before a rejected connect RPC disposes its listeners. */
+export const devContainerAgentHostUnbufferedEvents: readonly string[] = ['onDidChangeSandboxSupport', 'onDidReportUserState', 'onDidFailConnect'];
+
 export function createDevContainerAgentHostChannel(service: IDevContainerAgentHostMainService, store: DisposableStore): IServerChannel {
-	return ProxyChannel.fromService(service, store, { unbufferedEvents: ['onDidChangeSandboxSupport', 'onDidReportUserState', 'onDidFailConnect'] });
+	return ProxyChannel.fromService(service, store, { unbufferedEvents: devContainerAgentHostUnbufferedEvents });
 }

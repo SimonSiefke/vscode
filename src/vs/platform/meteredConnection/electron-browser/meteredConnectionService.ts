@@ -25,7 +25,7 @@ export class NativeMeteredConnectionService extends AbstractMeteredConnectionSer
 		@IMainProcessService mainProcessService: IMainProcessService
 	) {
 		super(configurationService, connectionMeteredDetector());
-		this._channel = mainProcessService.getChannel(METERED_CONNECTION_CHANNEL);
+		this._channel = mainProcessService.getStructuredCloneChannel(METERED_CONNECTION_CHANNEL);
 		void this._channel.call(MeteredConnectionCommand.SetIsBrowserConnectionMetered, this.isBrowserConnectionMetered);
 
 		const connection = (navigator as NavigatorWithConnection).connection;

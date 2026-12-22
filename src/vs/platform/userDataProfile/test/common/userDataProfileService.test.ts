@@ -16,6 +16,7 @@ import { InMemoryUserDataProfilesService, UserDataProfilesService } from '../../
 import { UriIdentityService } from '../../../uriIdentity/common/uriIdentityService.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { Event } from '../../../../base/common/event.js';
+import { UserDataProfilesChannel, UserDataProfilesService as UserDataProfilesServiceClient } from '../../common/userDataProfileIpc.js';
 
 const ROOT = URI.file('tests').with({ scheme: 'vscode-tests' });
 
@@ -61,6 +62,32 @@ suite('UserDataProfileService (Common)', () => {
 		assert.strictEqual(testObject.defaultProfile.snippetsHome.toString(), joinPath(environmentService.userRoamingDataHome, 'snippets').toString());
 		assert.strictEqual(testObject.defaultProfile.tasksResource.toString(), joinPath(environmentService.userRoamingDataHome, 'tasks.json').toString());
 		assert.strictEqual(testObject.defaultProfile.extensionsResource.toString(), joinPath(environmentService.userRoamingDataHome, 'extensions.json').toString());
+	});
+
+	test('IPC over a structured-clone channel revives what it receives', async () => {
+		const channel = new UserDataProfilesChannel(testObject);
+		// Structured-clone what is sent, like Electron IPC does
+		const client = disposables.add(new UserDataProfilesServiceClient(testObject.profiles, testObject.profilesHome, {
+			call: async <T>(command: string, arg?: unknown) => structuredClone(await channel.call(undefined, command, structuredClone(arg))) as T,
+			listen: <T>(event: string) => Event.map(channel.listen(undefined, event), e => structuredClone(e) as T),
+		}));
+		const folder = { id: 'folder', uri: joinPath(ROOT, 'folder') };
+		const workspaceFolder = joinPath(ROOT, 'workspace folder');
+
+		const profile = await client.createNamedProfile('name', { workspaces: [workspaceFolder] });
+
+		assert.ok(profile.settingsResource instanceof URI);
+		assert.ok(profile.workspaces?.[0] instanceof URI);
+		const stored = testObject.profiles.find(p => p.id === profile.id);
+		assert.deepStrictEqual(stored?.workspaces?.map(w => w instanceof URI ? w.toString() : 'not a URI'), [workspaceFolder.toString()]);
+
+		await client.setProfileForWorkspace(folder, profile);
+		assert.strictEqual(testObject.getProfileForWorkspace(folder)?.id, profile.id);
+
+		const updated = await client.updateProfile(profile, { name: 'renamed' });
+		assert.strictEqual(updated.name, 'renamed');
+		await client.removeProfile(updated);
+		assert.strictEqual(testObject.profiles.some(p => p.id === profile.id), false);
 	});
 
 	test('profiles always include default profile', () => {

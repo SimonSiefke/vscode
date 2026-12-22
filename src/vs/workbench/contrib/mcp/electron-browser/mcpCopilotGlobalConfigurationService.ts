@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { URI } from '../../../../base/common/uri.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IAgentHostEnablementService } from '../../../../platform/agentHost/common/agentHostEnablementService.js';
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
@@ -21,7 +22,14 @@ export class NativeMcpCopilotGlobalConfigurationService extends McpCopilotGlobal
 		super(agentHostEnablementService, remoteAgentService, logService);
 	}
 
-	protected override loadLocalDiscoveryData(): Promise<INativeMcpDiscoveryData> {
-		return ProxyChannel.toService<INativeMcpDiscoveryHelperService>(this._mainProcessService.getChannel(NativeMcpDiscoveryHelperChannelName)).load();
+	protected override async loadLocalDiscoveryData(): Promise<INativeMcpDiscoveryData> {
+		const data = await ProxyChannel.toService<INativeMcpDiscoveryHelperService>(this._mainProcessService.getStructuredCloneChannel(NativeMcpDiscoveryHelperChannelName), { enableMarshalling: false }).load();
+		return {
+			platform: data.platform,
+			homedir: URI.revive(data.homedir),
+			copilotHome: URI.revive(data.copilotHome),
+			winAppData: URI.revive(data.winAppData),
+			xdgHome: URI.revive(data.xdgHome),
+		};
 	}
 }

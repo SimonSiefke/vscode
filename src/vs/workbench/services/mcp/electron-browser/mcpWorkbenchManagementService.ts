@@ -35,7 +35,7 @@ export class WorkbenchMcpManagementService extends BaseWorkbenchMcpManagementSer
 		@IMcpWorkspaceInstallTargetService workspaceInstallTargetService: IMcpWorkspaceInstallTargetService,
 		@IMcpResourceScannerService mcpResourceScannerService: IMcpResourceScannerService,
 	) {
-		const mcpManagementService = new McpManagementChannelClient(sharedProcessService.getChannel('mcpManagement'), allowedMcpServersService, logService);
+		const mcpManagementService = new McpManagementChannelClient(sharedProcessService.getStructuredCloneChannel('mcpManagement'), allowedMcpServersService, logService);
 		super(mcpManagementService, allowedMcpServersService, logService, userDataProfileService, uriIdentityService, workspaceContextService, remoteAgentService, userDataProfilesService, remoteUserDataProfilesService, instantiationService, workspaceInstallTargetService, mcpResourceScannerService);
 		this._register(mcpManagementService);
 	}

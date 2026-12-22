@@ -20,7 +20,7 @@ export class URLHandlerChannel implements IServerChannel {
 
 	call(_: unknown, command: string, arg?: any): Promise<any> {
 		switch (command) {
-			case 'handleURL': return this.handler.handleURL(URI.revive(arg[0]), arg[1]);
+			case 'handleURL': return this.handler.handleURL(URI.parse(arg[0]), arg[1]);
 		}
 
 		throw new Error(`Call not found: ${command}`);
@@ -32,7 +32,7 @@ export class URLHandlerChannelClient implements IURLHandler {
 	constructor(private channel: IChannel) { }
 
 	handleURL(uri: URI, options?: IOpenURLOptions): Promise<boolean> {
-		return this.channel.call('handleURL', [uri.toJSON(), options]);
+		return this.channel.call('handleURL', [uri.toString(), options]);
 	}
 }
 
@@ -49,7 +49,7 @@ export class URLHandlerRouter implements IClientRouter<string> {
 		}
 
 		if (Array.isArray(arg) && arg.length > 0) {
-			const uri = URI.revive(arg[0]);
+			const uri = URI.parse(arg[0]);
 
 			this.logService.trace('URLHandlerRouter#routeCall() with URI argument', uri.toString(true));
 

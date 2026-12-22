@@ -41,7 +41,7 @@ suite('ElectronWebviewElement', () => {
 		};
 		const channel = ProxyChannel.fromService(service, store.add(new DisposableStore()));
 		instantiationService.stub(IMainProcessService, {
-			getChannel: () => ({
+			getStructuredCloneChannel: () => ({
 				listen: (event, args) => channel.listen(undefined, event, args),
 				call: (command, args) => channel.call(undefined, command, args),
 			}),

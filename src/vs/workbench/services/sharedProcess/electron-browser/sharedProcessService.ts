@@ -3,12 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Client as MessagePortClient } from '../../../../base/parts/ipc/common/ipc.mp.js';
+import { Client as MessagePortClient, StructuredCloneClient as StructuredCloneMessagePortClient } from '../../../../base/parts/ipc/common/ipc.mp.js';
 import { IChannel, IServerChannel, getDelayedChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
-import { SharedProcessChannelConnection, SharedProcessRawConnection } from '../../../../platform/sharedProcess/common/sharedProcess.js';
+import { SharedProcessChannelConnection, SharedProcessRawConnection, SharedProcessStructuredCloneChannelConnection } from '../../../../platform/sharedProcess/common/sharedProcess.js';
 import { mark } from '../../../../base/common/performance.js';
 import { Barrier, timeout } from '../../../../base/common/async.js';
 import { acquirePort } from '../../../../base/parts/ipc/electron-browser/ipc.mp.js';
@@ -18,6 +18,7 @@ export class SharedProcessService extends Disposable implements ISharedProcessSe
 	declare readonly _serviceBrand: undefined;
 
 	private readonly withSharedProcessConnection: Promise<MessagePortClient>;
+	private withSharedProcessStructuredCloneConnection: Promise<StructuredCloneMessagePortClient> | undefined;
 
 	private readonly restoredBarrier = new Barrier();
 
@@ -52,6 +53,22 @@ export class SharedProcessService extends Disposable implements ISharedProcessSe
 		return this._register(new MessagePortClient(port, `window:${this.windowId}`));
 	}
 
+	private connectStructuredClone(): Promise<StructuredCloneMessagePortClient> {
+		this.withSharedProcessStructuredCloneConnection ??= (async () => {
+
+			// Connect after the buffer based connection, which waits for the window to restore
+			await this.withSharedProcessConnection;
+
+			this.logService.trace('Renderer->SharedProcess#connectStructuredClone: before acquirePort');
+			const port = await acquirePort(SharedProcessStructuredCloneChannelConnection.request, SharedProcessStructuredCloneChannelConnection.response);
+			this.logService.trace('Renderer->SharedProcess#connectStructuredClone: connection established');
+
+			return this._register(new StructuredCloneMessagePortClient(port, `window:${this.windowId}`));
+		})();
+
+		return this.withSharedProcessStructuredCloneConnection;
+	}
+
 	notifyRestored(): void {
 		if (!this.restoredBarrier.isOpen()) {
 			this.restoredBarrier.open();
@@ -64,6 +81,14 @@ export class SharedProcessService extends Disposable implements ISharedProcessSe
 
 	registerChannel(channelName: string, channel: IServerChannel<string>): void {
 		this.withSharedProcessConnection.then(connection => connection.registerChannel(channelName, channel));
+	}
+
+	getStructuredCloneChannel(channelName: string): IChannel {
+		return getDelayedChannel(this.connectStructuredClone().then(connection => connection.getChannel(channelName)));
+	}
+
+	registerStructuredCloneChannel(channelName: string, channel: IServerChannel<string>): void {
+		this.connectStructuredClone().then(connection => connection.registerChannel(channelName, channel));
 	}
 
 	async createRawConnection(): Promise<MessagePort> {

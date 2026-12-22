@@ -10,8 +10,20 @@ import { AbstractLoggerService, AbstractMessageLogger, AdapterLogger, DidChangeL
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IURITransformer } from '../../../base/common/uriIpc.js';
 
+function toJSONData(value: unknown): unknown {
+	try {
+		return JSON.parse(JSON.stringify(value));
+	} catch {
+		return String(value);
+	}
+}
+
 export class LoggerChannelClient extends AbstractLoggerService implements ILoggerService {
 
+	/**
+	 * Sends log files as strings and log arguments as JSON data, so that `channel` can be
+	 * a buffer based or a structured-clone channel (see `IStructuredCloneMessagePassingProtocol`).
+	 */
 	constructor(private readonly windowId: number | undefined, logLevel: LogLevel, logsHome: URI, loggers: ILoggerResource[], private readonly channel: IChannel) {
 		super(logLevel, logsHome, loggers);
 		this._register(channel.listen<LogLevel | [URI, LogLevel]>('onDidChangeLogLevel', windowId)(arg => {
@@ -27,7 +39,7 @@ export class LoggerChannelClient extends AbstractLoggerService implements ILogge
 				super.registerLogger({ ...loggerResource, resource: URI.revive(loggerResource.resource) });
 			}
 			for (const loggerResource of removed) {
-				super.deregisterLogger(loggerResource.resource);
+				super.deregisterLogger(URI.revive(loggerResource.resource));
 			}
 		}));
 	}
@@ -35,42 +47,43 @@ export class LoggerChannelClient extends AbstractLoggerService implements ILogge
 	createConsoleMainLogger(): ILogger {
 		return new AdapterLogger({
 			log: (level: LogLevel, args: any[]) => {
-				this.channel.call('consoleLog', [level, args]);
+				// Log arguments can be anything. Send what the buffer encoding sent: their JSON.
+				this.channel.call('consoleLog', [level, toJSONData(args)]);
 			}
 		});
 	}
 
 	override registerLogger(logger: ILoggerResource): void {
 		super.registerLogger(logger);
-		this.channel.call('registerLogger', [logger, this.windowId]);
+		this.channel.call('registerLogger', [{ ...logger, resource: logger.resource.toString() }, this.windowId]);
 	}
 
 	override deregisterLogger(idOrResource: URI | string): void {
 		const resource = this.toResource(idOrResource);
 		super.deregisterLogger(resource);
-		this.channel.call('deregisterLogger', [resource, this.windowId]);
+		this.channel.call('deregisterLogger', [resource.toString(), this.windowId]);
 	}
 
 	override setLogLevel(logLevel: LogLevel): void;
 	override setLogLevel(resource: URI, logLevel: LogLevel): void;
 	override setLogLevel(arg1: any, arg2?: any): void {
 		super.setLogLevel(arg1, arg2);
-		this.channel.call('setLogLevel', [arg1, arg2]);
+		LoggerChannelClient.setLogLevel(this.channel, arg1, arg2);
 	}
 
 	override setVisibility(resourceOrId: URI | string, visibility: boolean): void {
 		super.setVisibility(resourceOrId, visibility);
-		this.channel.call('setVisibility', [this.toResource(resourceOrId), visibility]);
+		this.channel.call('setVisibility', [this.toResource(resourceOrId).toString(), visibility]);
 	}
 
 	protected doCreateLogger(file: URI, logLevel: LogLevel, options?: ILoggerOptions): ILogger {
-		return new Logger(this.channel, file, logLevel, options, this.windowId);
+		return new Logger(this.channel, file.toString(), logLevel, options, this.windowId);
 	}
 
 	public static setLogLevel(channel: IChannel, level: LogLevel): Promise<void>;
 	public static setLogLevel(channel: IChannel, resource: URI, level: LogLevel): Promise<void>;
 	public static setLogLevel(channel: IChannel, arg1: any, arg2?: any): Promise<void> {
-		return channel.call('setLogLevel', [arg1, arg2]);
+		return channel.call('setLogLevel', [URI.isUri(arg1) ? arg1.toString() : arg1, arg2]);
 	}
 
 }
@@ -82,7 +95,7 @@ class Logger extends AbstractMessageLogger {
 
 	constructor(
 		private readonly channel: IChannel,
-		private readonly file: URI,
+		private readonly file: string,
 		logLevel: LogLevel,
 		loggerOptions?: ILoggerOptions,
 		windowId?: number | undefined

@@ -45,7 +45,7 @@ import { NativeKeyboardLayoutService } from '../../electron-browser/nativeKeyboa
 			}
 		};
 		const mainProcessService = new class extends mock<IMainProcessService>() {
-			override getChannel(): IChannel {
+			override getStructuredCloneChannel(): IChannel {
 				return channel;
 			}
 		};

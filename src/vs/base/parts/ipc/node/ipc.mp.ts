@@ -5,7 +5,7 @@
 
 import { MessagePortMain, isUtilityProcess, MessageEvent } from '../../sandbox/node/electronTypes.js';
 import { VSBuffer } from '../../../common/buffer.js';
-import { ClientConnectionEvent, IMessagePassingProtocol, IPCServer } from '../common/ipc.js';
+import { ClientConnectionEvent, IMessagePassingProtocol, IPCServer, IStructuredCloneMessagePassingProtocol, StructuredCloneMessage } from '../common/ipc.js';
 import { Emitter, Event } from '../../../common/event.js';
 import { assertType } from '../../../common/types.js';
 
@@ -89,6 +89,51 @@ export class Server extends IPCServer {
 
 	constructor(filter?: IClientConnectionFilter) {
 		super(Server.getOnDidClientConnect(filter));
+	}
+}
+
+/**
+ * Like {@link Protocol}, but posts channel messages as they are: the message
+ * port structured-clones them. See `IStructuredCloneMessagePassingProtocol`.
+ */
+class StructuredCloneProtocol implements IStructuredCloneMessagePassingProtocol {
+
+	readonly structuredClone = true;
+	readonly onMessage: Event<StructuredCloneMessage>;
+
+	constructor(private port: MessagePortMain) {
+		// A `message` event may carry no data (e.g. during connection
+		// teardown), which is never a channel message
+		const onMessage = Event.fromNodeEventEmitter<unknown>(this.port, 'message', (e: MessageEvent) => e.data);
+		this.onMessage = Event.filter(onMessage, data => Array.isArray(data)) as Event<StructuredCloneMessage>;
+		// we must call start() to ensure messages are flowing
+		port.start();
+	}
+
+	/**
+	 * Throws when the message cannot be cloned.
+	 */
+	send(message: StructuredCloneMessage): void {
+		this.port.postMessage(message);
+	}
+
+	disconnect(): void {
+		this.port.close();
+	}
+}
+
+/**
+ * An `IPCServer` over the structured-clone protocol for the message ports that
+ * `onDidConnectPort` fires, for example the ports that a client connection filter
+ * (see {@link IClientConnectionFilter}) set aside for structured-clone connections.
+ */
+export class StructuredCloneServer extends IPCServer {
+
+	constructor(onDidConnectPort: Event<MessagePortMain>) {
+		super(Event.map(onDidConnectPort, port => ({
+			protocol: new StructuredCloneProtocol(port),
+			onDidClientDisconnect: Event.fromNodeEventEmitter<void>(port, 'close')
+		} satisfies ClientConnectionEvent<IStructuredCloneMessagePassingProtocol>)));
 	}
 }
 

@@ -11,7 +11,7 @@ import { equals } from '../../../base/common/objects.js';
 import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { ILogService } from '../../log/common/log.js';
 import { INativeManagedSettingsService, ManagedSettingsData } from './copilotManagedSettings.js';
-import { PolicyDefinition } from './policy.js';
+import { PolicyDefinition, toSerializablePolicyDefinitions } from './policy.js';
 
 export class NativeManagedSettingsChannel implements IServerChannel {
 
@@ -92,7 +92,7 @@ export class NativeManagedSettingsChannelClient extends Disposable implements IN
 	}
 
 	async updatePolicyDefinitions(policyDefinitions: IStringDictionary<PolicyDefinition>): Promise<ManagedSettingsData> {
-		this.updateManagedSettings(await this.channel.call<ManagedSettingsData>('updatePolicyDefinitions', policyDefinitions), false);
+		this.updateManagedSettings(await this.channel.call<ManagedSettingsData>('updatePolicyDefinitions', toSerializablePolicyDefinitions(policyDefinitions)), false);
 		return this._managedSettings;
 	}
 

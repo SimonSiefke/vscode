@@ -218,7 +218,8 @@ export class TunnelAgentHostService extends Disposable implements ITunnelAgentHo
 		super();
 
 		this._mainService = ProxyChannel.toService<ITunnelAgentHostMainService>(
-			sharedProcessService.getChannel(TUNNEL_AGENT_HOST_CHANNEL),
+			sharedProcessService.getStructuredCloneChannel(TUNNEL_AGENT_HOST_CHANNEL),
+			{ enableMarshalling: false }
 		);
 		this._storage = this._register(new TunnelAgentHostStorage(this._storageService));
 		this.onDidChangeTunnels = this._storage.onDidChangeTunnels;

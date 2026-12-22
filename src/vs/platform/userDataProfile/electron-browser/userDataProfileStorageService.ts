@@ -8,7 +8,7 @@ import { InstantiationType, registerSingleton } from '../../instantiation/common
 import { IStorageService } from '../../storage/common/storage.js';
 import { ILogService } from '../../log/common/log.js';
 import { IUserDataProfilesService } from '../common/userDataProfile.js';
-import { IMainProcessService } from '../../ipc/common/mainProcessService.js';
+import { IMainProcessService, toStructuredCloneRemoteService } from '../../ipc/common/mainProcessService.js';
 
 export class NativeUserDataProfileStorageService extends RemoteUserDataProfileStorageService {
 
@@ -18,7 +18,7 @@ export class NativeUserDataProfileStorageService extends RemoteUserDataProfileSt
 		@IStorageService storageService: IStorageService,
 		@ILogService logService: ILogService,
 	) {
-		super(false, mainProcessService, userDataProfilesService, storageService, logService);
+		super(false, toStructuredCloneRemoteService(mainProcessService), userDataProfilesService, storageService, logService);
 	}
 }
 

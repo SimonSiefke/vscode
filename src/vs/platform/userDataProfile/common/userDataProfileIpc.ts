@@ -7,7 +7,7 @@ import { Emitter, Event } from '../../../base/common/event.js';
 import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { URI, UriDto } from '../../../base/common/uri.js';
 import { DidChangeProfilesEvent, IUserDataProfile, IUserDataProfileOptions, IUserDataProfilesService, IUserDataProfileUpdateOptions, reviveProfile } from './userDataProfile.js';
-import { IAnyWorkspaceIdentifier } from '../../workspace/common/workspace.js';
+import { IAnyWorkspaceIdentifier, reviveIdentifier } from '../../workspace/common/workspace.js';
 import { IURITransformer, transformIncomingURIs, transformOutgoingURIs } from '../../../base/common/uriIpc.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 
@@ -52,6 +52,47 @@ export class RemoteUserDataProfilesServiceChannel implements IServerChannel {
 		}
 		throw new Error(`Invalid call ${command}`);
 	}
+}
+
+/**
+ * Serves {@link UserDataProfilesService} clients in windows and the shared process.
+ * It converts the `URI`s it receives explicitly (with `URI.revive`), so it does not
+ * rely on marshalling and works on both the buffer and the structured-clone connection.
+ */
+export class UserDataProfilesChannel implements IServerChannel {
+
+	constructor(private readonly service: IUserDataProfilesService) { }
+
+	listen(_: unknown, event: string): Event<any> {
+		switch (event) {
+			case 'onDidChangeProfiles': return this.service.onDidChangeProfiles;
+			case 'onDidResetWorkspaces': return this.service.onDidResetWorkspaces;
+		}
+		throw new Error(`Event not found: ${event}`);
+	}
+
+	call(_: unknown, command: string, args?: any): Promise<any> {
+		switch (command) {
+			case 'createNamedProfile': return this.service.createNamedProfile(args[0], reviveProfileOptions(args[1]), reviveIdentifier(args[2]));
+			case 'createProfile': return this.service.createProfile(args[0], args[1], reviveProfileOptions(args[2]), reviveIdentifier(args[3]));
+			case 'createTransientProfile': return this.service.createTransientProfile(reviveIdentifier(args[0]));
+			case 'setProfileForWorkspace': return this.service.setProfileForWorkspace(reviveIdentifier(args[0])!, this.reviveProfile(args[1]));
+			case 'removeProfile': return this.service.removeProfile(this.reviveProfile(args[0]));
+			case 'updateProfile': return this.service.updateProfile(this.reviveProfile(args[0]), reviveProfileOptions(args[1]));
+			case 'resetWorkspaces': return this.service.resetWorkspaces();
+			case 'cleanUp': return this.service.cleanUp();
+			case 'cleanUpTransientProfiles': return this.service.cleanUpTransientProfiles();
+		}
+		throw new Error(`Call not found: ${command}`);
+	}
+
+	private reviveProfile(profile: UriDto<IUserDataProfile>): IUserDataProfile {
+		return reviveProfile(profile, this.service.profilesHome.scheme);
+	}
+}
+
+function reviveProfileOptions<T extends IUserDataProfileOptions | IUserDataProfileUpdateOptions | undefined>(options: T): T {
+	return options?.workspaces ? { ...options, workspaces: options.workspaces.map(workspace => URI.revive(workspace)) } : options;
 }
 
 export class UserDataProfilesService extends Disposable implements IUserDataProfilesService {
