@@ -125,8 +125,8 @@ export class DiskFileSystemProviderClient extends Disposable implements
 		return this.channel.call('realpath', [this.toIpcResource(resource), options]);
 	}
 
-	readdir(resource: URI): Promise<[string, FileType][]> {
-		return this.channel.call('readdir', [this.toIpcResource(resource)]);
+	readdir(resource: URI, maxChildren?: number): Promise<[string, FileType][]> {
+		return this.channel.call('readdir', [this.toIpcResource(resource), maxChildren]);
 	}
 
 	//#endregion
