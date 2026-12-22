@@ -3,14 +3,16 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { equals } from '../../../../base/common/arrays.js';
 import { isCancellationError } from '../../../../base/common/errors.js';
 import { DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
-import { IWorkbenchAssignmentService } from './assignmentService.js';
+import { ITreatmentReadOptions, IWorkbenchAssignmentService } from './assignmentService.js';
 
 /**
  * Reads treatments initially and on refetch, retaining resolved values on failure and ignoring stale results.
- * Invalid values are logged and treated as undefined; `onPendingChange` tracks the latest lookup.
+ * Invalid values are logged and treated as undefined. `onChange` receives the first values, then only values
+ * that differ from the previous ones; `onPendingChange` tracks the latest lookup.
  */
 export function registerExperimentTreatments<T extends string | number | boolean = string>(
 	treatments: readonly string[],
@@ -20,10 +22,11 @@ export function registerExperimentTreatments<T extends string | number | boolean
 	logService: ILogService,
 	isValid: (value: T, name: string) => boolean = value => typeof value === 'string' && value.trim().length > 0,
 	onPendingChange?: (pending: boolean) => void,
+	readOptions?: ITreatmentReadOptions,
 ): IDisposable {
 	const store = new DisposableStore();
 	let treatmentRequest = 0;
-	let hasResolved = false;
+	let resolvedValues: readonly (T | undefined)[] | undefined;
 	const getTreatmentValue = (name: string, value: T | undefined): T | undefined => {
 		if (value === undefined || isValid(value, name)) {
 			return value;
@@ -41,7 +44,7 @@ export function registerExperimentTreatments<T extends string | number | boolean
 		};
 		let values: (T | undefined)[];
 		try {
-			values = await Promise.all(treatments.map(name => assignmentService.getTreatment<T>(name)));
+			values = await Promise.all(treatments.map(name => assignmentService.getTreatment<T>(name, readOptions)));
 		} catch (error) {
 			if (store.isDisposed || request !== treatmentRequest) {
 				return;
@@ -49,7 +52,7 @@ export function registerExperimentTreatments<T extends string | number | boolean
 			if (!isCancellationError(error)) {
 				logService.warn(`[${logPrefix}] Failed to resolve treatments`, error);
 			}
-			if (hasResolved) {
+			if (resolvedValues) {
 				finish();
 				return;
 			}
@@ -58,8 +61,11 @@ export function registerExperimentTreatments<T extends string | number | boolean
 		if (store.isDisposed || request !== treatmentRequest) {
 			return;
 		}
-		hasResolved = true;
-		onChange(values.map((value, index) => getTreatmentValue(treatments[index], value)));
+		const validValues = values.map((value, index) => getTreatmentValue(treatments[index], value));
+		if (!resolvedValues || !equals(resolvedValues, validValues)) {
+			resolvedValues = validValues;
+			onChange(validValues);
+		}
 		finish();
 	};
 	store.add(assignmentService.onDidRefetchAssignments(() => void update()));
