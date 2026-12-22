@@ -74,7 +74,7 @@ suite('Extension auto reload', () => {
 	let clock: ReturnType<typeof sinon.useFakeTimers>;
 
 	setup(() => {
-		clock = sinon.useFakeTimers();
+		clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 	});
 
 	teardown(() => clock.restore());
