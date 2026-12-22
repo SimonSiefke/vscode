@@ -44,6 +44,8 @@ suite('Extension host debug tracker stop errors', () => {
 			override $sessionCached(): void { }
 		};
 		return store.add(new class extends ExtHostDebugServiceBase {
+			readonly trackerErrors: unknown[] = [];
+			protected override logDebugAdapterTrackerError(error: unknown): void { this.trackerErrors.push(error); }
 			protected override createDebugAdapter(descriptor: vscode.DebugAdapterDescriptor, debugSession: ExtHostDebugSession): AbstractDebugAdapter | undefined {
 				return adapterOverride ?? super.createDebugAdapter(descriptor, debugSession);
 			}
@@ -110,7 +112,7 @@ suite('Extension host debug tracker stop errors', () => {
 		try {
 			await service.$startDASession(1, session);
 			const result = await stopAndObserveError(service);
-			assert.deepStrictEqual({ ...observe(service), ...implementation.observe(), originalError: result === error, callbacks }, { adapters: 0, trackers: 0, listener: false, disposed: 1, originalError: true, callbacks: ['tracker', 'adapter'] });
+			assert.deepStrictEqual({ ...observe(service), ...implementation.observe(), result, loggedError: service.trackerErrors[0] === error, callbacks }, { adapters: 0, trackers: 0, listener: false, disposed: 1, result: undefined, loggedError: true, callbacks: ['tracker', 'adapter'] });
 		} finally {
 			await stopAndObserveError(service);
 		}
@@ -146,7 +148,7 @@ suite('Extension host debug tracker stop errors', () => {
 		}
 	});
 
-	test('waits for asynchronous adapter cleanup before propagating the tracker error', async () => {
+	test('waits for asynchronous adapter cleanup after a tracker error', async () => {
 		const ready = new DeferredPromise<void>();
 		let entered = false;
 		let stopped = false;
@@ -167,7 +169,7 @@ suite('Extension host debug tracker stop errors', () => {
 			assert.deepStrictEqual({ ...observe(service), entered, stopped, settled }, { adapters: 0, trackers: 0, entered: true, stopped: false, settled: false });
 			ready.complete();
 			const result = await stopping;
-			assert.deepStrictEqual({ originalError: result === error, stopped, settled }, { originalError: true, stopped: true, settled: true });
+			assert.deepStrictEqual({ result, loggedError: service.trackerErrors[0] === error, stopped, settled }, { result: undefined, loggedError: true, stopped: true, settled: true });
 		} finally {
 			ready.complete();
 			await stopping;

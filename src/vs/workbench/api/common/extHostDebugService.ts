@@ -719,20 +719,29 @@ export abstract class ExtHostDebugServiceBase extends DisposableCls implements I
 		da?.sendMessage(message);
 	}
 
-	public async $stopDASession(debugAdapterHandle: number): Promise<void> {
+	public $stopDASession(debugAdapterHandle: number): Promise<void> {
 
 		const tracker = this._debugAdaptersTrackers.get(debugAdapterHandle);
 		this._debugAdaptersTrackers.delete(debugAdapterHandle);
+		if (tracker && tracker.onWillStopSession) {
+			try {
+				tracker.onWillStopSession();
+			} catch (error) {
+				this.logDebugAdapterTrackerError(error);
+			}
+		}
+
 		const da = this._debugAdapters.get(debugAdapterHandle);
 		this._debugAdapters.delete(debugAdapterHandle);
-		try {
-			if (tracker && tracker.onWillStopSession) {
-				tracker.onWillStopSession();
-			}
-		} finally {
-			// A failing extension tracker must not skip adapter cleanup.
-			await da?.stopSession();
+		if (da) {
+			return da.stopSession();
+		} else {
+			return Promise.resolve(void 0);
 		}
+	}
+
+	protected logDebugAdapterTrackerError(error: unknown): void {
+		console.error('Debug adapter tracker onWillStopSession failed:', error);
 	}
 
 	public $acceptBreakpointsDelta(delta: IBreakpointsDeltaDto): void {
