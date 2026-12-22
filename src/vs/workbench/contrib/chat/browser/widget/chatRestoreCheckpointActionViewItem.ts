@@ -17,6 +17,7 @@ import { IContextMenuService } from '../../../../../platform/contextview/browser
 import { IKeybindingService } from '../../../../../platform/keybinding/common/keybinding.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
+import { IDiscardEditsConfirmedContext } from '../chatEditing/chatEditingActions.js';
 
 /**
  * Action view item for checkpoint actions that adds an inline confirmation
@@ -82,8 +83,7 @@ export class ChatRestoreCheckpointActionViewItem extends MenuEntryActionViewItem
 			}
 			if (this._confirming) {
 				dom.EventHelper.stop(e, true);
-				this._setConfirming(false);
-				void super.onClick(new MouseEvent('click'));
+				void this._runConfirmed(new MouseEvent('click'));
 				return;
 			}
 			if (this._needsConfirmation(this._context)) {
@@ -98,8 +98,7 @@ export class ChatRestoreCheckpointActionViewItem extends MenuEntryActionViewItem
 
 	override async onClick(event: MouseEvent): Promise<void> {
 		if (this._confirming) {
-			this._setConfirming(false);
-			return super.onClick(event);
+			return this._runConfirmed(event);
 		}
 
 		if (this._needsConfirmation(this._context)) {
@@ -110,6 +109,22 @@ export class ChatRestoreCheckpointActionViewItem extends MenuEntryActionViewItem
 		}
 
 		return super.onClick(event);
+	}
+
+	/**
+	 * Runs the action and lets it know that discarding edits was confirmed in place, so that it
+	 * does not ask again.
+	 */
+	private _runConfirmed(event: MouseEvent): Promise<void> {
+		this._setConfirming(false);
+		const context = this._context;
+		this._context = { item: context, discardEditsConfirmed: true } satisfies IDiscardEditsConfirmedContext;
+		try {
+			// Reads the context before it first yields.
+			return super.onClick(event);
+		} finally {
+			this._context = context;
+		}
 	}
 
 	private _setConfirming(value: boolean): void {

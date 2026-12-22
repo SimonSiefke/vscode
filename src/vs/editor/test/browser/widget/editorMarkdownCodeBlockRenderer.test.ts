@@ -36,7 +36,7 @@ suite('Editor Markdown code-block element styling', () => {
 	});
 
 	test('marks the empty code replacement when no default renderer is installed', async () => {
-		const service = new MarkdownRendererService(NullOpenerService);
+		const service = new MarkdownRendererService(NullOpenerService, new TestConfigurationService());
 		let completed!: () => void;
 		const completion = new Promise<void>(resolve => completed = resolve);
 		const rendered = store.add(service.render({ value: '```text\ncode\n```' }, { elementClassName: 'test-code-owner', asyncRenderCallback: completed }));

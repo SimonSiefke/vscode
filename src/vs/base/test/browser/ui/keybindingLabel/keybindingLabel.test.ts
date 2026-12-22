@@ -26,7 +26,8 @@ suite('KeybindingLabel key styling', () => {
 			override getChords() { return chords; }
 			override getLabel() { return 'Test keybinding'; }
 			override getAriaLabel() { return 'Test keybinding'; }
-			override getElectronAccelerator() { return null; }
+			override getElectronGlobalShortcutAccelerator() { return null; }
+			override getElectronMenuAccelerator() { return null; }
 			override getUserSettingsLabel() { return null; }
 			override isWYSIWYG() { return true; }
 			override hasMultipleChords() { return chords.length > 1; }

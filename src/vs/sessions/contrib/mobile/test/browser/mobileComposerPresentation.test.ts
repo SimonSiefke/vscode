@@ -6,9 +6,13 @@
 import assert from 'assert';
 import * as dom from '../../../../../base/browser/dom.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
+import { Event } from '../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
+import { workbenchInstantiationService } from '../../../../../workbench/test/browser/workbenchTestServices.js';
+import { ChatInputNotificationActionKind, ChatInputNotificationSeverity, IChatInputNotification, IChatInputNotificationService } from '../../../../../workbench/contrib/chat/browser/widget/input/chatInputNotificationService.js';
+import { ChatInputNotificationWidget } from '../../../../../workbench/contrib/chat/browser/widget/input/chatInputNotificationWidget.js';
 import { mobileNewSessionPresentation } from '../../browser/mobileNewSessionPresentation.js';
 import '../../../../../base/browser/ui/segmentedIconToggle/segmentedIconToggle.css';
 import '../../../../../workbench/contrib/chat/browser/voiceInputMode/media/voiceInputMode.css';
@@ -49,7 +53,7 @@ suite('Mobile composer presentation', () => {
 			const actionBar = dom.append(execute, dom.$('.monaco-action-bar'));
 			const actions = dom.append(actionBar, dom.$('ul.actions-container'));
 			const item = dom.append(actions, dom.$('li.action-item.chat-submit-button'));
-			const submit = dom.append(item, dom.$('a.action-label.codicon.codicon-arrow-up', { role: 'button' }));
+			const submit = dom.append(item, dom.$('a.action-label.chat-submit-action-label.codicon.codicon-arrow-up', { role: 'button' }));
 			const configurationItem = dom.append(actions, dom.$('li.action-item'));
 			const configurationSlot = dom.append(configurationItem, dom.$('.sessions-chat-picker-slot.sessions-chat-picker-slot-mobile-config'));
 			const configuration = dom.append(configurationSlot, dom.$('a.action-label', { role: 'button' }));
@@ -135,7 +139,7 @@ suite('Mobile composer presentation', () => {
 			const cells = ['dictation', 'voice', 'listen', 'mute'].map(mode =>
 				dom.append(reel, dom.$(`button.monaco-segmented-icon-toggle-cell.chat-voice-input-mode-cell.${mode}`, { type: 'button', 'aria-label': mode })));
 			const submitItem = dom.append(actions, dom.$('li.action-item.chat-submit-button'));
-			const submit = dom.append(submitItem, dom.$('a.action-label.codicon.codicon-arrow-up', { role: 'button' }));
+			const submit = dom.append(submitItem, dom.$('a.action-label.chat-submit-action-label.codicon.codicon-arrow-up', { role: 'button' }));
 
 			const states = [[0, 1], [0], [1, 2], [1, 3]].map(visible => {
 				voice.classList.toggle('single', visible.length === 1);
@@ -164,6 +168,41 @@ suite('Mobile composer presentation', () => {
 			})));
 		});
 	}
+
+	test('mute, dismiss and the following notice action own separate touch targets', () => {
+		const root = createRoot('vs-dark');
+		root.style.setProperty('--vscode-spacing-size20', '2px');
+		root.style.setProperty('--vscode-spacing-size60', '6px');
+		const chat = dom.append(root, dom.$('.interactive-session'));
+		chat.style.width = '100%';
+		const stack = dom.append(dom.append(chat, dom.$('.interactive-input-part')), dom.$('.chat-input-stack'));
+		const notification: IChatInputNotification = {
+			id: 'test.notice', severity: ChatInputNotificationSeverity.Info, message: 'Credit Limit Reached',
+			description: 'Upgrade to keep going.', dismissible: true, autoDismissOnMessage: false,
+			mute: { commandId: 'test.mute', tooltip: 'Mute' },
+			actions: [{ kind: ChatInputNotificationActionKind.Command, commandId: 'test.upgrade', label: 'Upgrade' }],
+		};
+		const services = store.add(workbenchInstantiationService(undefined, store));
+		services.stub(IChatInputNotificationService, {
+			onDidChange: Event.None,
+			getActiveNotification: filter => (!filter || filter(notification)) ? notification : undefined,
+			announceRendered() { },
+		});
+		const widget = store.add(services.createInstance(ChatInputNotificationWidget, undefined));
+		widget.attachTo(dom.append(stack, dom.$('.chat-input-notification-container')));
+		const [mute, dismiss] = widget.domNode.querySelectorAll<HTMLElement>('.chat-input-notice-action .action-label');
+		const upgrade = widget.domNode.querySelector<HTMLElement>('.chat-input-notification-action-button')!;
+		const muteBounds = mute.getBoundingClientRect();
+		const dismissBounds = dismiss.getBoundingClientRect();
+		const upgradeBounds = upgrade.getBoundingClientRect();
+		assert.deepStrictEqual({
+			headerTargetsSeparate: muteBounds.right <= dismissBounds.left,
+			bodyTargetSeparate: dismissBounds.bottom <= upgradeBounds.top,
+			touchSized: [muteBounds, dismissBounds, upgradeBounds].every(rect => rect.width >= 44 && rect.height >= 44),
+			muteOwnsRightEdge: mute.contains(mainWindow.document.elementFromPoint(muteBounds.right - 2, muteBounds.top + muteBounds.height / 2)),
+			upgradeOwnsTopEdge: upgrade.contains(mainWindow.document.elementFromPoint(upgradeBounds.right - 6, upgradeBounds.top + 2)),
+		}, { headerTargetsSeparate: true, bodyTargetSeparate: true, touchSized: true, muteOwnsRightEdge: true, upgradeOwnsTopEdge: true });
+	});
 
 	test('a compact host choice retains its full touch target', () => {
 		const root = createRoot('vs-dark', 320, 100);
