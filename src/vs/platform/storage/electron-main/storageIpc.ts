@@ -5,7 +5,7 @@
 
 import { RunOnceScheduler } from '../../../base/common/async.js';
 import { Emitter, Event } from '../../../base/common/event.js';
-import { Disposable } from '../../../base/common/lifecycle.js';
+import { Disposable, DisposableMap } from '../../../base/common/lifecycle.js';
 import { revive } from '../../../base/common/marshalling.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { ILogService } from '../../log/common/log.js';
@@ -29,13 +29,17 @@ class StorageChangeEmitter extends Disposable {
 	private pendingChanges: IStorageChangeEvent[] = [];
 	private readonly sendScheduler = this._register(new RunOnceScheduler(() => this.sendPendingChanges(), StorageChangeEmitter.STORAGE_CHANGE_DEBOUNCE_TIME));
 
-	constructor(private readonly storage: IStorageMain) {
+	constructor(private readonly storage: IStorageMain, onDidCloseStorage?: () => void) {
 		super();
 
 		this._register(storage.onDidChangeStorage(e => {
 			this.pendingChanges.push(e);
 			this.sendScheduler.schedule(); // every change restarts the delay
 		}));
+
+		if (onDidCloseStorage) {
+			this._register(Event.once(storage.onDidCloseStorage)(onDidCloseStorage));
+		}
 	}
 
 	/**
@@ -73,7 +77,7 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 	private readonly applicationStorageChangeEmitter: StorageChangeEmitter;
 	private readonly applicationSharedStorageChangeEmitter: StorageChangeEmitter;
 
-	private readonly mapProfileToStorageChangeEmitter = new Map<string /* profile ID */, StorageChangeEmitter>();
+	private readonly mapProfileToStorageChangeEmitter = this._register(new DisposableMap<string /* profile ID */, StorageChangeEmitter>());
 
 	constructor(
 		private readonly logService: ILogService,
@@ -89,7 +93,8 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 
 	/**
 	 * @returns the emitter for the change events of a storage. Workspace
-	 * storage has none, because only one window uses it.
+	 * storage has none, because only one window uses it. Profile storage has
+	 * one only while there was a listener since the storage was opened.
 	 */
 	private getStorageChangeEmitter(profile: IUserDataProfile | undefined, workspace: IAnyWorkspaceIdentifier | undefined, applicationShared: boolean | undefined): StorageChangeEmitter | undefined {
 		if (workspace) {
@@ -102,9 +107,17 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 		}
 
 		// With profile: profile scope for the profile
+		return this.mapProfileToStorageChangeEmitter.get(profile.id);
+	}
+
+	private getOrCreateProfileStorageChangeEmitter(profile: IUserDataProfile, ownerWindowId: number | undefined): StorageChangeEmitter {
+
+		// Always ask for the storage, so that the window becomes one of its owners
+		const storage = this.storageMainService.profileStorage(profile, ownerWindowId);
+
 		let profileStorageChangeEmitter = this.mapProfileToStorageChangeEmitter.get(profile.id);
 		if (!profileStorageChangeEmitter) {
-			profileStorageChangeEmitter = this._register(new StorageChangeEmitter(this.storageMainService.profileStorage(profile)));
+			profileStorageChangeEmitter = new StorageChangeEmitter(storage, () => this.mapProfileToStorageChangeEmitter.deleteAndDispose(profile.id));
 			this.mapProfileToStorageChangeEmitter.set(profile.id, profileStorageChangeEmitter);
 		}
 
@@ -116,8 +129,13 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 		switch (event) {
 			case 'onDidChangeStorage': {
 				const profile = arg.profile ? revive<IUserDataProfile>(arg.profile) : undefined;
+				const workspace = reviveIdentifier(arg.workspace);
 
-				return this.getStorageChangeEmitter(profile, reviveIdentifier(arg.workspace), arg.applicationShared)?.onDidChangeStorage ?? Event.None;
+				if (profile && !workspace) {
+					return this.getOrCreateProfileStorageChangeEmitter(profile, this.getOwnerWindowId(arg)).onDidChangeStorage;
+				}
+
+				return this.getStorageChangeEmitter(profile, workspace, arg.applicationShared)?.onDidChangeStorage ?? Event.None;
 			}
 		}
 
@@ -131,9 +149,10 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 		const profile = arg.profile ? revive<IUserDataProfile>(arg.profile) : undefined;
 		const workspace = reviveIdentifier(arg.workspace);
 		const applicationShared = arg.applicationShared;
+		const ownerWindowId = this.getOwnerWindowId(arg);
 
 		// Get storage to be ready
-		const storage = await this.withStorageInitialized(profile, workspace, applicationShared);
+		const storage = await this.withStorageInitialized(profile, workspace, applicationShared, ownerWindowId);
 
 		// handle call
 		switch (command) {
@@ -202,12 +221,16 @@ export class StorageDatabaseChannel extends Disposable implements IServerChannel
 		}
 	}
 
-	private async withStorageInitialized(profile: IUserDataProfile | undefined, workspace: IAnyWorkspaceIdentifier | undefined, applicationShared?: boolean): Promise<IStorageMain> {
+	private getOwnerWindowId(arg: IBaseSerializableStorageRequest): number | undefined {
+		return Number.isInteger(arg.ownerWindowId) ? arg.ownerWindowId : undefined;
+	}
+
+	private async withStorageInitialized(profile: IUserDataProfile | undefined, workspace: IAnyWorkspaceIdentifier | undefined, applicationShared: boolean | undefined, ownerWindowId: number | undefined): Promise<IStorageMain> {
 		let storage: IStorageMain;
 		if (workspace) {
-			storage = this.storageMainService.workspaceStorage(workspace);
+			storage = this.storageMainService.workspaceStorage(workspace, ownerWindowId);
 		} else if (profile) {
-			storage = this.storageMainService.profileStorage(profile);
+			storage = this.storageMainService.profileStorage(profile, ownerWindowId);
 		} else if (applicationShared) {
 			storage = this.storageMainService.applicationSharedStorage;
 		} else {
