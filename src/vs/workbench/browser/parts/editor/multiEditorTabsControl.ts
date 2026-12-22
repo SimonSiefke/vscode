@@ -20,6 +20,7 @@ import { IKeybindingService } from '../../../../platform/keybinding/common/keybi
 import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { IMenuService, MenuId } from '../../../../platform/actions/common/actions.js';
 import { EditorCommandsContextActionRunner, EditorTabsControl } from './editorTabsControl.js';
+import { EditorAddTabControl } from './editorAddTabControl.js';
 import { clearConnectedTabClipping, IConnectedTabBounds, updateConnectedTabClipping } from './connectedTabClipping.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { IDisposable, dispose, DisposableStore, combinedDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -118,7 +119,19 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 	private tabsScrollbar: ScrollableElement | undefined;
 	private connectedTabOverflowEdge: HTMLElement | undefined;
 	private connectedTabLabels = false;
-	private addTabContainer: HTMLElement | undefined;
+	private addTabControl: EditorAddTabControl | undefined;
+	/** The Add Tab control after the last tab, while it is shown. */
+	private get addTabContainer(): HTMLElement | undefined {
+		return this.addTabControl?.visible ? this.addTabControl.element : undefined;
+	}
+	/**
+	 * The Add Tab control while it sticks to the end of the scrolling tabs (Modern UI without wrapping). Tabs scroll
+	 * beneath it, so revealing a tab must keep clear of it and tabs reaching under it are clipped.
+	 */
+	private get stickyAddTabContainer(): HTMLElement | undefined {
+		const addTabContainer = this.addTabContainer;
+		return addTabContainer && getWindow(addTabContainer).getComputedStyle(addTabContainer).position === 'sticky' ? addTabContainer : undefined;
+	}
 	private tabSizingFixedDisposables: DisposableStore | undefined;
 	private connectedTabBounds: IConnectedTabBounds | undefined;
 
@@ -146,6 +159,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 	private readonly layoutScheduler = this._register(new MutableDisposable<IScheduledMultiEditorTabsControlLayout>());
 	private readonly layoutTabsNonWrappingScheduler = this._register(new RunOnceScheduler(() => this.doLayoutTabsNonWrapping(), 50));
 	private blockRevealActiveTab: boolean | undefined;
+	private hasAddTabClipping = false;
 
 	private path: IPath = isWindows ? win32 : posix;
 
@@ -296,7 +310,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		// container, which tab layout logic relies on (see #324902).
 		if (this.menuIds?.tabsBarAddTab) {
 			this.tabsContainer.classList.add('has-add-tab');
-			this.addTabContainer = this.createAddTabControl(this.tabsContainer, this.menuIds.tabsBarAddTab, undefined, () => this.layout(this.dimensions));
+			this.addTabControl = this.createAddTabControl(this.tabsContainer, this.menuIds.tabsBarAddTab, undefined, () => this.layout(this.dimensions));
 		}
 
 		// Create Editor Toolbar
@@ -1307,8 +1321,13 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 					return;
 				}
 
-				isNewWindowOperation = this.isNewWindowOperation(e);
 				const selectedEditors = this.groupView.selectedEditors;
+				if (!this.canDragEditors(selectedEditors)) {
+					e.preventDefault();
+					return;
+				}
+
+				isNewWindowOperation = this.isNewWindowOperation(e);
 				this.editorTransfer.setData(selectedEditors.map(e => new DraggedEditorIdentifier({ editor: e, groupId: this.groupView.id })), DraggedEditorIdentifier.prototype);
 
 				if (e.dataTransfer) {
@@ -2088,6 +2107,9 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 
 	private doLayout(dimensions: IEditorTitleControlDimensions, options?: IMultiEditorTabsControlLayoutOptions): void {
 
+		// Layout editor actions first since the tabs depend on their width
+		this.layoutEditorActionsToolbar(dimensions.container.width);
+
 		// Layout tabs
 		if (dimensions.container !== Dimension.None && dimensions.available !== Dimension.None) {
 			this.doLayoutTabs(dimensions, options);
@@ -2120,7 +2142,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			tab.classList.toggle('last-tab', index === this.tabsModel.count - 1);
 			tab.classList.toggle('connected-tab-last', connected && index === this.tabsModel.count - 1);
 		});
-		this.tabsAndActionsContainer?.classList.toggle('has-add-tab', Boolean(this.addTabContainer && !this.addTabContainer.classList.contains('hidden')));
+		this.tabsAndActionsContainer?.classList.toggle('has-add-tab', Boolean(this.addTabContainer));
 		if (connected && upperTabBar) {
 			this.forEachTab((_editor, _index, tab) => tab.classList.add('connected-tab-upper-row'));
 		}
@@ -2129,6 +2151,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			this.connectedTabLabels = connected;
 			this.forEachTab((editor, index, tab, widget, label) => this.redrawTabLabel(editor, index, tab, widget, label));
 		}
+		this.updateFitTabMaxWidth(this.groupsView.partOptions.wrapTabs);
 		this.layoutFitTabsWithoutReservedActions();
 
 		// Always first layout tabs with wrapping support even if wrapping
@@ -2141,7 +2164,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		const tabsWrapMultiLine = this.doLayoutTabsWrapping(dimensions);
 		this.layoutAddTabWithLastTab(tabsWrapMultiLine);
 		const top = this.getTabAtIndex(0)?.offsetTop;
-		const bottom = tabsWrapMultiLine && this.addTabContainer && !this.addTabContainer.classList.contains('hidden') ? this.addTabContainer.offsetTop : this.getLastTab()?.offsetTop;
+		const bottom = tabsWrapMultiLine && this.addTabContainer ? this.addTabContainer.offsetTop : this.getLastTab()?.offsetTop;
 		this.forEachTab((_editor, _index, tab) => {
 			tab.classList.toggle('connected-tab-upper-row', connected && (upperTabBar || tab.offsetTop !== bottom));
 			tab.classList.toggle('connected-tab-top-row', connected && topTabBar && tab.offsetTop === top);
@@ -2183,6 +2206,36 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			const width = widths[index];
 			tab.style.setProperty('--tab-sizing-fit-width', `${width}px`);
 			tab.classList.remove('tab-action-sizing-rest');
+		}
+	}
+
+	private updateFitTabMaxWidth(wrapping: boolean): void {
+		const tabsContainer = this.tabsContainer;
+		if (!tabsContainer) {
+			return;
+		}
+
+		let availableWidth = tabsContainer.offsetWidth;
+		if (!wrapping) {
+			const stickyAddTabWidth = this.parent.closest('.modern-ui-tabs') ? this.addTabContainer?.offsetWidth ?? 0 : 0;
+			availableWidth -= stickyAddTabWidth;
+
+			let stickyTabsWidth = 0;
+			const stickyTabWidth = this.getStickyTabWidth(this.groupsView.partOptions.pinnedTabSizing);
+			for (let tabIndex = 0; tabIndex < this.tabsModel.stickyCount; tabIndex++) {
+				const tab = this.getTabAtIndex(tabIndex);
+				stickyTabsWidth += this.connectedTabLabels && stickyTabWidth > 0 && tab ? tab.offsetWidth : stickyTabWidth;
+			}
+
+			availableWidth -= stickyTabsWidth;
+			if (this.tabsModel.stickyCount > 0 && availableWidth < MultiEditorTabsControl.TAB_WIDTH.fit) {
+				availableWidth += stickyTabsWidth;
+			}
+		}
+
+		const maxWidth = `${Math.max(0, availableWidth)}px`;
+		if (tabsContainer.style.getPropertyValue('--tab-sizing-fit-available-width') !== maxWidth) {
+			tabsContainer.style.setProperty('--tab-sizing-fit-available-width', maxWidth);
 		}
 	}
 
@@ -2264,6 +2317,9 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			// Remove old css classes that are not needed anymore
 			for (const tab of tabsContainer.children) {
 				tab.classList.remove('last-in-row');
+				if (isHTMLElement(tab)) {
+					tab.style.removeProperty('flex-basis');
+				}
 			}
 		}
 
@@ -2281,7 +2337,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 					return true; // no tab always fits
 				}
 
-				const lastItem = this.addTabContainer && !this.addTabContainer.classList.contains('hidden') ? this.addTabContainer : lastTab;
+				const lastItem = this.addTabContainer ?? lastTab;
 				const availableWidth = tabsWrapMultiLine ? Math.min(tabsContainer.offsetWidth, getContentWidth(tabsAndActionsContainer), dimensions.available.width) : dimensions.available.width;
 				let requiredWidth = lastItem === lastTab ? 0 : getTotalWidth(lastItem) + (tabsWrapMultiLine ? 0 : editorToolbarWidth());
 				this.forEachTab((_editor, _index, tab) => {
@@ -2356,6 +2412,8 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			// crucial for performance because changing the class on a
 			// tab can result in layouts of the rendering engine.
 			const tabs = new Map<HTMLElement, boolean /* last in row */>();
+			const legacyFitWidths = new Map<HTMLElement, string>();
+			const legacyFit = this.groupsView.partOptions.tabSizing === 'fit' && !this.parent.closest('.modern-ui-tabs');
 
 			let currentTabsPosY: number | undefined = undefined;
 			let lastTab: HTMLElement | undefined = undefined;
@@ -2365,6 +2423,9 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 				}
 				const tab = child as HTMLElement;
 				const tabPosY = tab.offsetTop;
+				if (legacyFit && !tab.classList.contains('sticky-compact') && !tab.classList.contains('sticky-shrink')) {
+					legacyFitWidths.set(tab, getWindow(tab).getComputedStyle(tab).width);
+				}
 
 				// Marks a new or the first row of tabs
 				if (tabPosY !== currentTabsPosY) {
@@ -2387,6 +2448,11 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			}
 
 			for (const [tab, lastInRow] of tabs) {
+				const width = legacyFitWidths.get(tab);
+				if (lastInRow && width) {
+					// Keep the capped base size when row-end growth lifts the maximum width.
+					tab.style.flexBasis = width;
+				}
 				tab.classList.toggle('last-in-row', lastInRow);
 			}
 		}
@@ -2403,7 +2469,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		const [tabsAndActionsContainer, tabsContainer, editorToolbarsContainer] = [this.tabsAndActionsContainer, this.tabsContainer, this.editorToolbarsContainer];
 		const addTabContainer = this.addTabContainer;
 		const lastTab = this.getLastTab();
-		if (!tabsWrapMultiLine || !tabsAndActionsContainer || !tabsContainer || !editorToolbarsContainer || !addTabContainer || addTabContainer.classList.contains('hidden') || !lastTab || lastTab.offsetTop === addTabContainer.offsetTop) {
+		if (!tabsWrapMultiLine || !tabsAndActionsContainer || !tabsContainer || !editorToolbarsContainer || !addTabContainer || !lastTab || lastTab.offsetTop === addTabContainer.offsetTop) {
 			return;
 		}
 
@@ -2472,8 +2538,8 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 	}
 
 	private layoutTabsNonWrapping(options?: IMultiEditorTabsControlLayoutOptions): void {
-		if (!options?.forceRevealActiveTab && !this.blockRevealActiveTab && !this.connectedTabLabels && !this.connectedTabBounds) {
-			// Connected tabs need current geometry to clip their curved edges.
+		if (!options?.forceRevealActiveTab && !this.blockRevealActiveTab && !this.connectedTabLabels && !this.connectedTabBounds && !this.hasAddTabClipping && !this.stickyAddTabContainer) {
+			// Connected tabs and tabs behind the sticky Add Tab control need current geometry to clip their edges.
 			this.layoutTabsNonWrappingScheduler.schedule();
 			return;
 		}
@@ -2483,6 +2549,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 
 	private doLayoutTabsNonWrapping(options?: IMultiEditorTabsControlLayoutOptions): void {
 		const [tabsContainer, tabsScrollbar] = assertReturnsAllDefined(this.tabsContainer, this.tabsScrollbar);
+		this.updateFitTabMaxWidth(false);
 
 		//
 		// Synopsis
@@ -2502,7 +2569,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 
 		const visibleTabsWidth = tabsContainer.offsetWidth;
 		const allTabsWidth = tabsContainer.scrollWidth;
-		const visibleEditorTabsWidth = visibleTabsWidth - (this.parent.closest(CONNECTED_EDITOR_TABS_SELECTOR) ? this.addTabContainer?.offsetWidth ?? 0 : 0);
+		const visibleEditorTabsWidth = visibleTabsWidth - (this.stickyAddTabContainer?.offsetWidth ?? 0);
 
 		// Compute slot width of sticky tabs depending on pinned tab sizing
 		// - compact: sticky-tabs * compact slot width
@@ -2692,6 +2759,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 		this.connectedTabOverflowEdge?.style.removeProperty('--modern-ui-connected-tab-overflow-top-border');
 		this.connectedTabOverflowEdge?.style.removeProperty('--modern-ui-connected-tab-overflow-top-background');
 		this.connectedTabBounds = undefined;
+		this.hasAddTabClipping = false;
 		this.forEachTab((_editor, _index, tab) => {
 			tab.style.removeProperty('clip-path');
 			tab.classList.remove('connected-tab-add-clipped');
@@ -2700,9 +2768,10 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 
 	private updateConnectedTabClipping(scrollLeft: number): void {
 		const terminalTab = this.getLastTab();
-		if (this.addTabContainer && this.addTabContainer.offsetWidth > 0 && this.tabsContainer && terminalTab && this.parent.closest(CONNECTED_EDITOR_TABS_SELECTOR) && !this.tabsAndActionsContainer?.classList.contains('wrapping')) {
+		const stickyAddTabContainer = this.stickyAddTabContainer;
+		if (stickyAddTabContainer && stickyAddTabContainer.offsetWidth > 0 && this.tabsContainer && terminalTab) {
 			const tabsBounds = this.tabsContainer.getBoundingClientRect();
-			const addBounds = this.addTabContainer.getBoundingClientRect();
+			const addBounds = stickyAddTabContainer.getBoundingClientRect();
 			const scale = this.tabsContainer.offsetWidth > 0 ? tabsBounds.width / this.tabsContainer.offsetWidth : 1;
 			const rtl = getWindow(this.tabsContainer).getComputedStyle(this.tabsContainer).direction === 'rtl';
 			const shoulderSpace = Number.parseFloat(getWindow(terminalTab).getComputedStyle(terminalTab).marginInlineEnd);
@@ -2712,6 +2781,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 				const bounds = tab.getBoundingClientRect();
 				clipping.push({ tab, clipped: Math.max(0, (rtl ? viewportEdge - bounds.left : bounds.right - viewportEdge) / scale) });
 			});
+			this.hasAddTabClipping = clipping.some(({ clipped }) => clipped > 0);
 			if (this.connectedTabBounds) {
 				const activeLeft = this.connectedTabBounds.tab.getBoundingClientRect().left;
 				const leftShoulderFits = activeLeft - this.connectedTabBounds.shoulderExtent * scale >= addBounds.right;
@@ -2723,7 +2793,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 				this.connectedTabBounds.overflowEdge.style.right = `${this.tabsContainer.offsetWidth - viewportRight}px`;
 				updateConnectedTabClipping({ ...this.connectedTabBounds, viewportLeft, viewportRight }, scrollLeft);
 			}
-			const shoulderInset = 'calc(-1 * (var(--modern-ui-connected-tab-shoulder-radius) + var(--vscode-strokeThickness)))';
+			const shoulderInset = 'calc(-1 * (var(--modern-ui-connected-tab-shoulder-radius, 0px) + var(--vscode-strokeThickness)))';
 			for (const { tab, clipped } of clipping) {
 				// Retain the natural shoulder only when it fits entirely before Add Tab.
 				const shoulderFits = tab.classList.contains('active') && this.connectedTabBounds && clipped + this.connectedTabBounds.shoulderExtent <= shoulderSpace;
@@ -2732,8 +2802,9 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 				tab.classList.toggle('connected-tab-add-clipped', clipped > 0);
 			}
 		} else {
+			this.hasAddTabClipping = false;
 			if (this.connectedTabBounds) {
-				const viewportRight = this.addTabContainer?.offsetWidth === 0 && this.tabsContainer ? this.tabsContainer.offsetWidth : this.connectedTabBounds.viewportRight;
+				const viewportRight = (this.addTabContainer?.offsetWidth ?? 0) === 0 && this.tabsContainer ? this.tabsContainer.offsetWidth : this.connectedTabBounds.viewportRight;
 				this.connectedTabBounds.overflowEdge.style.left = `${this.connectedTabBounds.viewportLeft}px`;
 				this.connectedTabBounds.overflowEdge.style.right = `${this.tabsContainer ? this.tabsContainer.offsetWidth - viewportRight : 0}px`;
 				updateConnectedTabClipping({ ...this.connectedTabBounds, viewportRight }, scrollLeft);

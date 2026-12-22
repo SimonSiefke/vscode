@@ -6,6 +6,7 @@
 import assert from 'assert';
 import sinon from 'sinon';
 import { mainWindow } from '../../../../base/browser/window.js';
+import { timeout } from '../../../../base/common/async.js';
 import { IME } from '../../../../base/common/ime.js';
 import { DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
@@ -66,7 +67,7 @@ suite('CodeEditorWidget', () => {
 		});
 	}
 
-	test('updates native input bounds when the editor moves without resizing', function () {
+	test('updates native input bounds when the editor moves without resizing', async function () {
 		if (!Reflect.has(mainWindow, 'EditContext')) {
 			this.skip();
 		}
@@ -78,16 +79,21 @@ suite('CodeEditorWidget', () => {
 		const editor = disposables.add(instantiationService.createInstance(CodeEditorWidget, container, { editContext: true }, { contributions: [] }));
 		const model = disposables.add(createTextModel('hello world'));
 		editor.setModel(model);
+		// The bounds are only updated while the editor has focus, in a task after rendering
+		editor.focus();
 		editor.render(true);
+		await timeout(0);
 		const editContext = container.querySelector<HTMLElement>('.native-edit-context')?.editContext;
 		assert.ok(editContext);
 		const updateSelectionBounds = sinon.spy(editContext, 'updateSelectionBounds');
 		disposables.add(toDisposable(() => updateSelectionBounds.restore()));
 		editor.render(true);
+		await timeout(0);
 		const initialBounds = updateSelectionBounds.lastCall.args[0];
 
 		container.style.transform = 'translateX(200px)';
 		editor.render(true);
+		await timeout(0);
 		const movedBounds = updateSelectionBounds.lastCall.args[0];
 		assert.strictEqual(movedBounds.left - initialBounds.left, 200);
 		assert.strictEqual(movedBounds.top, initialBounds.top);
@@ -203,6 +209,51 @@ suite('CodeEditorWidget', () => {
 				actions: ['Find and Replace', 'Increase Multi Cursor Limit'],
 			});
 		});
+	});
+
+	test('cursorShape rounds only line cursors without restarting their blink', () => {
+		// Keep animation frames real: a frame queued on a fake clock never runs after restore(),
+		// which leaves dom.ts's animation frame scheduler stuck for every later test.
+		const clock = sinon.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+		const store = disposables.add(new DisposableStore());
+		const container = document.createElement('div');
+		document.body.appendChild(container);
+		store.add(toDisposable(() => container.remove()));
+		try {
+			const instantiationService = createCodeEditorServices(store);
+			const editor = store.add(instantiationService.createInstance(CodeEditorWidget, container, { cursorBlinking: 'blink' }, { contributions: [] }));
+			editor.setModel(store.add(createTextModel('test')));
+			editor.focus();
+			editor.render();
+
+			const cursor = container.querySelector('.cursors-layer > .cursor');
+			assert.ok(cursor);
+			const getStyle = () => mainWindow.getComputedStyle(cursor);
+			const radii = [getStyle().borderRadius];
+
+			clock.tick(750);
+			const visibility = [getStyle().visibility];
+			editor.updateOptions({ cursorShape: 'rounded' });
+			radii.push(getStyle().borderRadius);
+			visibility.push(getStyle().visibility);
+			clock.tick(250);
+			visibility.push(getStyle().visibility);
+
+			editor.updateOptions({ cursorStyle: 'block' });
+			radii.push(getStyle().borderRadius);
+			editor.updateOptions({ cursorStyle: 'line-thin' });
+			radii.push(getStyle().borderRadius);
+			editor.updateOptions({ cursorShape: 'square' });
+			radii.push(getStyle().borderRadius);
+
+			assert.deepStrictEqual({ radii, visibility }, {
+				radii: ['0px', '9999px', '0px', '9999px', '0px'],
+				visibility: ['hidden', 'hidden', 'visible'],
+			});
+		} finally {
+			store.dispose();
+			clock.restore();
+		}
 	});
 
 	test('onDidChangeModelDecorations', () => {
