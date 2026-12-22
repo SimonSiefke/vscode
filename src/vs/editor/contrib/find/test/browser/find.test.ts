@@ -15,9 +15,10 @@ import { IKeybindingService } from '../../../../../platform/keybinding/common/ke
 import { Position } from '../../../../common/core/position.js';
 import { Range } from '../../../../common/core/range.js';
 import { getSelectionSearchString } from '../../browser/findController.js';
+import { FindDecorations } from '../../browser/findDecorations.js';
+import { withTestCodeEditor, createCodeEditorServices, instantiateTestCodeEditor } from '../../../../test/browser/testCodeEditor.js';
 import { FindReplaceState } from '../../browser/findState.js';
 import { FindWidget } from '../../browser/findWidget.js';
-import { createCodeEditorServices, instantiateTestCodeEditor, withTestCodeEditor } from '../../../../test/browser/testCodeEditor.js';
 import { instantiateTextModel } from '../../../../test/common/testTextModel.js';
 
 
@@ -55,6 +56,23 @@ suite('Find', () => {
 		await timeout(501);
 		assert.deepStrictEqual([...searchHistory], ['first']);
 	}));
+
+	test('large match sets keep the match foreground decoration', () => {
+		withTestCodeEditor('match '.repeat(1001), {}, editor => {
+			const model = editor.getModel()!;
+			const decorations = new FindDecorations(editor);
+			try {
+				decorations.set(model.findMatches('match', false, false, false, null, false, 1001), null);
+				const matches = model.getAllDecorations().filter(decoration => decoration.options.className === 'findMatch');
+				assert.deepStrictEqual({
+					count: matches.length,
+					foregroundClasses: [...new Set(matches.map(match => match.options.inlineClassName))],
+				}, { count: 1001, foregroundClasses: ['findMatchInline'] });
+			} finally {
+				decorations.dispose();
+			}
+		});
+	});
 
 	test('search string at position', () => {
 		withTestCodeEditor([
