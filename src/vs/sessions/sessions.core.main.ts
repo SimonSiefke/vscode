@@ -61,6 +61,7 @@ import '../workbench/services/dialogs/common/dialogService.js';
 import '../workbench/services/progress/browser/progressService.js';
 import '../workbench/services/editor/browser/codeEditorService.js';
 import '../workbench/services/preferences/browser/preferencesService.js';
+import '../workbench/services/agentsMode/browser/browserAgentsModeService.js';
 import '../workbench/services/configuration/common/jsonEditingService.js';
 import '../workbench/services/textmodelResolver/common/textModelResolverService.js';
 import '../workbench/services/editor/browser/editorService.js';
@@ -93,7 +94,7 @@ import '../workbench/services/userDataProfile/browser/userDataProfileImportExpor
 import '../workbench/services/userDataProfile/browser/userDataProfileManagement.js';
 import '../workbench/services/userDataProfile/common/remoteUserDataProfiles.js';
 import '../workbench/services/remote/common/remoteExplorerService.js';
-import '../workbench/services/remote/common/remoteExtensionsScanner.js';
+import '../workbench/services/remote/browser/remoteExtensionsScanner.js';
 import '../workbench/services/terminal/common/embedderTerminalService.js';
 import '../workbench/services/workingCopy/common/workingCopyService.js';
 import '../workbench/services/workingCopy/common/workingCopyFileService.js';
