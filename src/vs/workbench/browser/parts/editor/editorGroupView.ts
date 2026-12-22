@@ -1201,7 +1201,9 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
 		if (this.activeEditorPane) {
 			this.activeEditorPane.focus();
 		} else {
-			this.element.focus();
+			// The group fills its grid cell, there is nothing to scroll into view:
+			// scrolling would force a synchronous layout (e.g. when restoring at startup).
+			this.element.focus({ preventScroll: true });
 		}
 
 		// Event

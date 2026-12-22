@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { equals } from '../../../base/common/objects.js';
 import { Codicon, getAllCodicons } from '../../../base/common/codicons.js';
 import { IJSONSchema, IJSONSchemaMap } from '../../../base/common/jsonSchema.js';
 import { OperatingSystem, Platform, PlatformToString } from '../../../base/common/platform.js';
@@ -445,7 +446,7 @@ export function registerTerminalDefaultProfileConfiguration(detectedProfiles?: {
 		profileEnum = createProfileSchemaEnums(detectedProfiles?.profiles, extensionContributedProfiles);
 	}
 	const oldDefaultProfilesConfiguration = defaultProfilesConfiguration;
-	defaultProfilesConfiguration = {
+	const newDefaultProfilesConfiguration: IConfigurationNode = {
 		id: 'terminal',
 		order: 100,
 		title: localize('terminalIntegratedConfigurationTitle', "Integrated Terminal"),
@@ -477,5 +478,10 @@ export function registerTerminalDefaultProfileConfiguration(detectedProfiles?: {
 			},
 		}
 	};
-	registry.updateConfigurations({ add: [defaultProfilesConfiguration], remove: oldDefaultProfilesConfiguration ? [oldDefaultProfilesConfiguration] : [] });
+	// Registering the settings again reconfigures the workbench: not while they stay the same
+	if (oldDefaultProfilesConfiguration && equals(oldDefaultProfilesConfiguration, newDefaultProfilesConfiguration)) {
+		return;
+	}
+	defaultProfilesConfiguration = newDefaultProfilesConfiguration;
+	registry.updateConfigurations({ add: [newDefaultProfilesConfiguration], remove: oldDefaultProfilesConfiguration ? [oldDefaultProfilesConfiguration] : [] });
 }

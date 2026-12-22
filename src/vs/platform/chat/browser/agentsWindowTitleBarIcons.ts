@@ -33,8 +33,10 @@ export function observeAgentsWindowTitleBarIconExposure(element: HTMLElement, co
 		const targetWindow = getWindow(element);
 		observer = new targetWindow.IntersectionObserver(entries => {
 			const entry = entries.findLast(entry => entry.target === element);
+			// A non-empty intersection already means the element is rendered: reading its client
+			// rects here would force a synchronous layout of the window.
 			if (!disposed && entry?.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0
-				&& element.isConnected && element.getClientRects().length > 0
+				&& element.isConnected
 				&& !isConfigured(configurationService.inspect<boolean>(AGENTS_WINDOW_TITLE_BAR_ICONS_SETTING))) {
 				logSettingExperimentTrigger(telemetryService, AGENTS_WINDOW_TITLE_BAR_ICONS_SETTING);
 			}

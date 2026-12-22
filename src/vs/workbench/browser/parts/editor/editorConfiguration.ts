@@ -12,7 +12,7 @@ import { workbenchConfigurationNodeBase } from '../../../common/configuration.js
 import { diffEditorsAssociationsAgentsWindowDefault, diffEditorsAssociationsSettingId, editorsAssociationsAgentsWindowDefault, editorsAssociationsSettingId, IEditorResolverService, markdownDefaultEditorAgentsWindowSettingId, MarkdownDefaultEditorMode, RegisteredEditorInfo, RegisteredEditorPriority, toRegisteredEditorPriorityInfo } from '../../../services/editor/common/editorResolverService.js';
 import { IJSONSchemaMap } from '../../../../base/common/jsonSchema.js';
 import { IExtensionService } from '../../../services/extensions/common/extensions.js';
-import { coalesce } from '../../../../base/common/arrays.js';
+import { equals } from '../../../../base/common/objects.js';
 import { Event } from '../../../../base/common/event.js';
 import { IWorkbenchEnvironmentService } from '../../../services/environment/common/environmentService.js';
 import { ByteSize, getLargeFileConfirmationLimit } from '../../../../platform/files/common/files.js';
@@ -131,8 +131,7 @@ export class DynamicEditorConfigurations extends Disposable implements IWorkbenc
 		}
 
 		// Register setting for auto locking groups
-		const oldAutoLockConfigurationNode = this.autoLockConfigurationNode;
-		this.autoLockConfigurationNode = {
+		const autoLockConfigurationNode: IConfigurationNode = {
 			...workbenchConfigurationNodeBase,
 			properties: {
 				'workbench.editor.autoLockGroups': {
@@ -146,8 +145,7 @@ export class DynamicEditorConfigurations extends Disposable implements IWorkbenc
 		};
 
 		// Registers setting for default binary editors
-		const oldDefaultBinaryEditorConfigurationNode = this.defaultBinaryEditorConfigurationNode;
-		this.defaultBinaryEditorConfigurationNode = {
+		const defaultBinaryEditorConfigurationNode: IConfigurationNode = {
 			...workbenchConfigurationNodeBase,
 			properties: {
 				'workbench.editor.defaultBinaryEditor': {
@@ -161,7 +159,6 @@ export class DynamicEditorConfigurations extends Disposable implements IWorkbenc
 		};
 
 		// Registers setting for editorAssociations
-		const oldEditorAssociationsConfigurationNode = this.editorAssociationsConfigurationNode;
 		const markdownConfiguration = this.configurationService.inspect<MarkdownDefaultEditorMode | boolean>(markdownDefaultEditorAgentsWindowSettingId);
 		const markdownDefaultEditor = markdownConfiguration.value;
 		// Preserve stored boolean preferences before migration; only legacy defaults use automatic behavior.
@@ -171,7 +168,7 @@ export class DynamicEditorConfigurations extends Disposable implements IWorkbenc
 			markdownDefaultEditor: markdownDefaultEditorMode,
 			screenReaderOptimized: this.accessibilityService.isScreenReaderOptimized()
 		};
-		this.editorAssociationsConfigurationNode = {
+		const editorAssociationsConfigurationNode: IConfigurationNode = {
 			...workbenchConfigurationNodeBase,
 			properties: {
 				[editorsAssociationsSettingId]: {
@@ -191,8 +188,7 @@ export class DynamicEditorConfigurations extends Disposable implements IWorkbenc
 		};
 
 		// Registers setting for diffEditorAssociations
-		const oldDiffEditorAssociationsConfigurationNode = this.diffEditorAssociationsConfigurationNode;
-		this.diffEditorAssociationsConfigurationNode = {
+		const diffEditorAssociationsConfigurationNode: IConfigurationNode = {
 			...workbenchConfigurationNodeBase,
 			properties: {
 				[diffEditorsAssociationsSettingId]: {
@@ -212,8 +208,7 @@ export class DynamicEditorConfigurations extends Disposable implements IWorkbenc
 		};
 
 		// Registers setting for large file confirmation based on environment
-		const oldEditorLargeFileConfirmationConfigurationNode = this.editorLargeFileConfirmationConfigurationNode;
-		this.editorLargeFileConfirmationConfigurationNode = {
+		const editorLargeFileConfirmationConfigurationNode: IConfigurationNode = {
 			...workbenchConfigurationNodeBase,
 			properties: {
 				'workbench.editorLargeFileConfirmation': {
@@ -226,21 +221,26 @@ export class DynamicEditorConfigurations extends Disposable implements IWorkbenc
 			}
 		};
 
-		this.configurationRegistry.updateConfigurations({
-			add: [
-				this.autoLockConfigurationNode,
-				this.defaultBinaryEditorConfigurationNode,
-				this.editorAssociationsConfigurationNode,
-				this.diffEditorAssociationsConfigurationNode,
-				this.editorLargeFileConfirmationConfigurationNode
-			],
-			remove: coalesce([
-				oldAutoLockConfigurationNode,
-				oldDefaultBinaryEditorConfigurationNode,
-				oldEditorAssociationsConfigurationNode,
-				oldDiffEditorAssociationsConfigurationNode,
-				oldEditorLargeFileConfirmationConfigurationNode
-			])
-		});
+		// Registering the settings again reconfigures the workbench: only register those that changed
+		const add: IConfigurationNode[] = [];
+		const remove: IConfigurationNode[] = [];
+		const update = (previous: IConfigurationNode | undefined, next: IConfigurationNode): IConfigurationNode => {
+			if (previous && equals(previous, next)) {
+				return previous;
+			}
+			add.push(next);
+			if (previous) {
+				remove.push(previous);
+			}
+			return next;
+		};
+		this.autoLockConfigurationNode = update(this.autoLockConfigurationNode, autoLockConfigurationNode);
+		this.defaultBinaryEditorConfigurationNode = update(this.defaultBinaryEditorConfigurationNode, defaultBinaryEditorConfigurationNode);
+		this.editorAssociationsConfigurationNode = update(this.editorAssociationsConfigurationNode, editorAssociationsConfigurationNode);
+		this.diffEditorAssociationsConfigurationNode = update(this.diffEditorAssociationsConfigurationNode, diffEditorAssociationsConfigurationNode);
+		this.editorLargeFileConfirmationConfigurationNode = update(this.editorLargeFileConfirmationConfigurationNode, editorLargeFileConfirmationConfigurationNode);
+		if (add.length) {
+			this.configurationRegistry.updateConfigurations({ add, remove });
+		}
 	}
 }

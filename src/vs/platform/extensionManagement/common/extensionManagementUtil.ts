@@ -87,20 +87,32 @@ export function getGalleryExtensionId(publisher: string | undefined, name: strin
 
 export function groupByExtension<T>(extensions: T[], getExtensionIdentifier: (t: T) => IExtensionIdentifier): T[][] {
 	const byExtension: T[][] = [];
-	const findGroup = (extension: T) => {
-		for (const group of byExtension) {
-			if (group.some(e => areSameExtensions(getExtensionIdentifier(e), getExtensionIdentifier(extension)))) {
-				return group;
-			}
+	// Extensions can only be the same when they have the same uuid or the same id (ignoring case):
+	// index the groups by both so that each extension is compared with those groups only.
+	const groupsById = new Map<string, number[]>();
+	const groupsByUuid = new Map<string, number[]>();
+	const index = (map: Map<string, number[]>, key: string, group: number) => {
+		const groups = map.get(key);
+		if (!groups) {
+			map.set(key, [group]);
+		} else if (!groups.includes(group)) {
+			groups.push(group);
 		}
-		return null;
 	};
 	for (const extension of extensions) {
-		const group = findGroup(extension);
-		if (group) {
-			group.push(extension);
-		} else {
+		const identifier = getExtensionIdentifier(extension);
+		const id = identifier.id.toLowerCase();
+		const candidates = [...groupsById.get(id) ?? [], ...(identifier.uuid ? groupsByUuid.get(identifier.uuid) ?? [] : [])].sort((a, b) => a - b);
+		let group = candidates.find(candidate => byExtension[candidate].some(e => areSameExtensions(getExtensionIdentifier(e), identifier)));
+		if (group === undefined) {
+			group = byExtension.length;
 			byExtension.push([extension]);
+		} else {
+			byExtension[group].push(extension);
+		}
+		index(groupsById, id, group);
+		if (identifier.uuid) {
+			index(groupsByUuid, identifier.uuid, group);
 		}
 	}
 	return byExtension;

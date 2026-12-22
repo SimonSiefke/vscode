@@ -99,6 +99,7 @@ import {
 	AuthenticateResult,
 	IMcpNotification,
 	readAgentHostOTelPolicySettings,
+	AgentHostOTelSettingsSection,
 	type IAgentHostDebugLogsChunk,
 	type IAgentImportSessionOptions,
 	type IAgentModelResponseParams,
@@ -330,7 +331,13 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		};
 		ipcRenderer.on(AgentHostWillRestartIpcChannel, onWillRestart);
 		this._register(toDisposable(() => ipcRenderer.removeListener(AgentHostWillRestartIpcChannel, onWillRestart)));
-		this._register(this._configurationService.onDidChangeConfiguration(() => this._forwardOTelPolicy()));
+		// Reading the policy inspects each OTel setting, which is costly after each change of the
+		// defaults: only read it again when the OTel settings change
+		this._register(this._configurationService.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration(AgentHostOTelSettingsSection)) {
+				this._forwardOTelPolicy();
+			}
+		}));
 		this._register(this._otelPolicyReadiness.onDidChange(() => this._forwardOTelPolicy()));
 		this._register(autorun(reader => {
 			// Only the window contribution that shares this computer's Dev Tunnel reports it, so other windows leave management alone.

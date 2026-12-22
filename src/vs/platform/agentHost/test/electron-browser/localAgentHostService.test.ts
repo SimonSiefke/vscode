@@ -620,7 +620,31 @@ suite('LocalAgentHostServiceClient events', () => {
 		});
 	});
 
-	test('forwards initial connection events to subscribers registered before start', () => {
+	test('reads the OTel policy again only when the OTel settings change', () => {
+		const inspected: string[] = [];
+		const configurationService = new class extends TestConfigurationService {
+			override inspect<T>(key: string): IConfigurationValue<T> {
+				inspected.push(key);
+				return super.inspect<T>(key);
+			}
+		}();
+		createService(configurationService);
+		const fireChange = (keys: string[]) => configurationService.onDidChangeConfigurationEmitter.fire({
+			source: ConfigurationTarget.DEFAULT,
+			affectedKeys: new Set(keys),
+			change: { keys, overrides: [] },
+			affectsConfiguration: section => keys.some(key => key === section || key.startsWith(`${section}.`)),
+		});
+
+		inspected.length = 0;
+		fireChange(['editor.fontSize']);
+		assert.strictEqual(inspected.length, 0);
+
+		fireChange([AgentHostOTelOtlpEndpointSettingId]);
+		assert.ok(inspected.includes(AgentHostOTelOtlpEndpointSettingId));
+	});
+
+		test('forwards initial connection events to subscribers registered before start', () => {
 		const { service, received, listen } = createService();
 		listen();
 		service.startAgentHost();
