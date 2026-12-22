@@ -26,8 +26,9 @@ import { TestExtensionService } from '../../../test/common/workbenchTestServices
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Mimes } from '../../../../base/common/mime.js';
 import { URI } from '../../../../base/common/uri.js';
+import { DeferredPromise } from '../../../../base/common/async.js';
+import { createFileDataTransferItem, VSDataTransfer } from '../../../../base/common/dataTransfer.js';
 import { ElementsDragAndDropData } from '../../../../base/browser/ui/list/listView.js';
-import { VSDataTransfer } from '../../../../base/common/dataTransfer.js';
 import { TreeViewsDnDService } from '../../../../editor/common/services/treeViewsDnd.js';
 import { ITreeViewsDnDService } from '../../../../editor/common/services/treeViewsDndService.js';
 
@@ -41,6 +42,12 @@ suite('MainThreadHostTreeView', function () {
 	}
 
 	class MockExtHostTreeViewsShape extends mock<ExtHostTreeViewsShape>() {
+		dropHandler: ExtHostTreeViewsShape['$handleDrop'] | undefined;
+
+		override $handleDrop(...args: Parameters<ExtHostTreeViewsShape['$handleDrop']>): Promise<void> {
+			return this.dropHandler?.(...args) ?? Promise.resolve();
+		}
+
 		readonly releasedDragOperations: string[] = [];
 		readonly dragTokens: CancellationToken[] = [];
 		children: TreeChildrenGroupDto[] = [[0, <CustomTreeItem>{ handle: 'testItem1', collapsibleState: TreeItemCollapsibleState.Expanded, customProp: customValue }]];
@@ -128,6 +135,126 @@ suite('MainThreadHostTreeView', function () {
 		assert((<CustomTreeItem>children![0]).customProp === customValue, 'Tree Items should keep custom properties');
 	});
 
+	async function registerDropController() {
+		await mainThreadTreeViews.$registerTreeViewDataProvider(testTreeViewId, {
+			showCollapseAll: false, canSelectMany: false, dropMimeTypes: ['application/octet-stream'], dragMimeTypes: [], hasHandleDrag: false, hasHandleDrop: true, manuallyManageCheckboxes: false
+		});
+		return (ViewsRegistry.getView(testTreeViewId) as ITreeViewDescriptor).treeView.dragAndDropController!;
+	}
+
+	function fileTransfer(bytes: number[]) {
+		const transfer = new VSDataTransfer();
+		transfer.replace('application/octet-stream', createFileDataTransferItem('test.bin', undefined, async () => Uint8Array.from(bytes)));
+		return transfer;
+	}
+
+	function cachedDropRequestCount() {
+		// Read the owner's drop file cache without changing production visibility.
+		const owner = mainThreadTreeViews as object as { readonly _dropFileCache: { readonly dataTransferFiles: ReadonlyMap<number, object> } };
+		return owner._dropFileCache.dataTransferFiles.size;
+	}
+
+	for (const replace of [false, true]) {
+		test(`pending drop can perform its first file read after tree disposal (replacement: ${replace})`, async () => {
+			const started = new DeferredPromise<{ requestId: number; fileId: string }>();
+			const resume = new DeferredPromise<void>();
+			extHostTreeViewsShape.dropHandler = async (viewId, requestId, dto) => {
+				const fileId = dto.items[0][1].fileData!.id;
+				await started.complete({ requestId, fileId });
+				await resume.p;
+				assert.deepStrictEqual(Array.from((await mainThreadTreeViews.$resolveDropFileData(viewId, requestId, fileId)).buffer), [7, 8]);
+			};
+			const controller = await registerDropController();
+			const completed = assert.doesNotReject(controller.handleDrop(fileTransfer([7, 8]), undefined, CancellationToken.None));
+			const request = await started.p;
+			await mainThreadTreeViews.$disposeTree(testTreeViewId);
+			assert.strictEqual(cachedDropRequestCount(), 1);
+			if (replace) {
+				await registerDropController();
+			}
+			await resume.complete();
+			await completed;
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
+			assert.strictEqual(cachedDropRequestCount(), 0);
+		});
+	}
+
+	test('disposing the owner releases pending drop files', async () => {
+		const started = new DeferredPromise<{ requestId: number; fileId: string }>();
+		const resume = new DeferredPromise<void>();
+		extHostTreeViewsShape.dropHandler = async (_viewId, requestId, dto) => {
+			await started.complete({ requestId, fileId: dto.items[0][1].fileData!.id });
+			await resume.p;
+		};
+		const controller = await registerDropController();
+		const drop = controller.handleDrop(fileTransfer([7, 8]), undefined, CancellationToken.None);
+		const request = await started.p;
+		assert.strictEqual(cachedDropRequestCount(), 1);
+		mainThreadTreeViews.dispose();
+		assert.strictEqual(cachedDropRequestCount(), 0);
+		assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
+		await resume.complete();
+		await drop;
+	});
+
+	test('overlapping drop generations keep independent files and release each request on settlement', async () => {
+		const starts = [new DeferredPromise<{ requestId: number; fileId: string }>(), new DeferredPromise<{ requestId: number; fileId: string }>()];
+		const gates = [new DeferredPromise<void>(), new DeferredPromise<void>()];
+		let index = 0;
+		extHostTreeViewsShape.dropHandler = async (_viewId, requestId, dto) => {
+			const current = index++;
+			await starts[current].complete({ requestId, fileId: dto.items[0][1].fileData!.id });
+			await gates[current].p;
+		};
+		const oldController = await registerDropController();
+		const oldDrop = oldController.handleDrop(fileTransfer([7, 8]), undefined, CancellationToken.None);
+		const oldId = await starts[0].p;
+		await mainThreadTreeViews.$disposeTree(testTreeViewId);
+		const newController = await registerDropController();
+		const newDrop = newController.handleDrop(fileTransfer([9, 10]), undefined, CancellationToken.None);
+		const newId = await starts[1].p;
+		try {
+			assert.notStrictEqual(oldId.requestId, newId.requestId);
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData('another-tree', oldId.requestId, oldId.fileId), /Unknown drop request/);
+			const read = async (request: { requestId: number; fileId: string }) => Array.from((await mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId)).buffer);
+			assert.deepStrictEqual([await read(oldId), await read(newId)], [[7, 8], [9, 10]]);
+			await gates[0].complete();
+			await oldDrop;
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, oldId.requestId, oldId.fileId), /Unknown drop request/);
+			assert.deepStrictEqual(await read(newId), [9, 10]);
+		} finally {
+			await gates[0].complete();
+			await gates[1].complete();
+			await Promise.allSettled([oldDrop, newDrop]);
+		}
+		assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, newId.requestId, newId.fileId), /Unknown drop request/);
+		assert.strictEqual(cachedDropRequestCount(), 0);
+	});
+
+	for (const completion of ['cancelled', 'error'] as const) {
+		test(`drop file requests are released after ${completion}`, async () => {
+			const error = new Error('drop failed');
+			const requests: { requestId: number; fileId: string; bytes: number[] }[] = [];
+			extHostTreeViewsShape.dropHandler = async (viewId, requestId, dto) => {
+				const fileId = dto.items[0][1].fileData!.id;
+				requests.push({ requestId, fileId, bytes: Array.from((await mainThreadTreeViews.$resolveDropFileData(viewId, requestId, fileId)).buffer) });
+				throw error;
+			};
+			const controller = await registerDropController();
+			const drop = controller.handleDrop(fileTransfer([7, 8]), undefined, completion === 'cancelled' ? CancellationToken.Cancelled : CancellationToken.None);
+			if (completion === 'error') {
+				await assert.rejects(drop, error);
+			} else {
+				await drop;
+			}
+			// The first request of a fresh owner has id 0.
+			const request = requests[0] ?? { requestId: 0, fileId: 'file', bytes: [] };
+			assert.deepStrictEqual(requests.map(({ bytes }) => bytes), completion === 'error' ? [[7, 8]] : []);
+			assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, request.requestId, request.fileId), /Unknown drop request/);
+			assert.strictEqual(cachedDropRequestCount(), 0);
+		});
+	}
+
 	test('getChildrenBatch only fails the parents whose children could not be fetched', async () => {
 		const treeView: ITreeView = (<ITreeViewDescriptor>ViewsRegistry.getView(testTreeViewId)).treeView;
 		extHostTreeViewsShape.children = [
@@ -171,7 +298,6 @@ suite('MainThreadHostTreeView', function () {
 			assert.deepStrictEqual(extHostTreeViewsShape.releasedDragOperations, [uuid]);
 			if (teardown !== 'view') {
 				assert.strictEqual(treeView.dragAndDropController, undefined);
-				assert.throws(() => mainThreadTreeViews.$resolveDropFileData(testTreeViewId, 1, 'file'), /Unknown tree/);
 			}
 		});
 	}
