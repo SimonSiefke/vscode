@@ -4,28 +4,30 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import sinon from 'sinon';
+import sinon, { createSandbox } from 'sinon';
 import { mainWindow } from '../../../../../base/browser/window.js';
 import { IListRenderer, IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.js';
 import { List } from '../../../../../base/browser/ui/list/listWidget.js';
+import { timeout } from '../../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../base/common/lifecycle.js';
-import { mock } from '../../../../../base/test/common/mock.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { WorkbenchList } from '../../../../../platform/list/browser/listService.js';
+import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
+import { CloseEditorAction, UnpinEditorAction } from '../../../../browser/parts/editor/editorActions.js';
+import { IViewContainerModel, IViewDescriptor, IViewDescriptorService, ViewContainer, ViewContainerLocation } from '../../../../common/views.js';
+import { IAuxiliaryEditorPart, IEditorGroup, IEditorGroupsService } from '../../../../services/editor/common/editorGroupsService.js';
 import { OpenEditor } from '../../common/files.js';
 import { CloseGroupAction, SaveAllInGroupAction } from '../../browser/fileActions.js';
 import { findFirstDirtyEditor, OpenEditorsView } from '../../browser/views/openEditorsView.js';
 import { GroupModelChangeKind } from '../../../../common/editor.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { IGroupModelChangeEvent } from '../../../../common/editor/editorGroupModel.js';
-import { IViewContainerModel, IViewDescriptor, IViewDescriptorService, ViewContainer, ViewContainerLocation } from '../../../../common/views.js';
-import { IAuxiliaryEditorPart, IEditorGroupsService, IEditorGroup } from '../../../../services/editor/common/editorGroupsService.js';
 import { DecorationsService } from '../../../../services/decorations/browser/decorationsService.js';
 import { IDecorationsService } from '../../../../services/decorations/common/decorations.js';
-import { CloseEditorAction, UnpinEditorAction } from '../../../../browser/parts/editor/editorActions.js';
 import { TestEditorGroupsService, TestEditorGroupView, TestEditorInput, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 
 suite('Files - OpenEditorsView', () => {
@@ -67,6 +69,46 @@ suite('Files - OpenEditorsView', () => {
 			}
 		}));
 	}
+
+	test('single-click can focus an open editor without pinning it even in double-click mode', async () => {
+		const configuration = new TestConfigurationService({ explorer: {}, 'workbench.list.openMode': 'doubleClick' });
+		const instantiationService = workbenchInstantiationService({ configurationService: () => configuration }, store);
+		instantiationService.stubInstance(CloseEditorAction, { id: CloseEditorAction.ID });
+		instantiationService.stubInstance(UnpinEditorAction, { id: UnpinEditorAction.ID });
+		instantiationService.stub(IOpenerService, {});
+		instantiationService.stub(IViewDescriptorService, {
+			onDidChangeLocation: Event.None,
+			getViewLocationById: () => ViewContainerLocation.Sidebar,
+			getViewDescriptorById: () => null,
+			getViewContainerByViewId: () => upcastPartial<ViewContainer>({ id: 'testExplorerContainer' }),
+			getDefaultContainerById: () => null,
+			getViewContainerModel: () => upcastPartial<IViewContainerModel>({ visibleViewDescriptors: [], onDidChangeContainerInfo: Event.None, onDidChangeAllViewDescriptors: Event.None }),
+		});
+		const group = new TestEditorGroupView(1);
+		group.editors = [store.add(new TestEditorInput(URI.parse('test:/preview'), 'testEditor'))];
+		group.count = group.editors.length;
+		const groups = new TestEditorGroupsService([group]);
+		instantiationService.stub(IEditorGroupsService, groups);
+		const sandbox = createSandbox();
+		store.add(toDisposable(() => sandbox.restore()));
+		sandbox.stub(groups, 'activateGroup').returns(group);
+		const openEditor = sandbox.stub(group, 'openEditor').resolves();
+
+		const view = store.add(instantiationService.createInstance(OpenEditorsView, { id: OpenEditorsView.ID, title: 'Open Editors' }));
+		view.render();
+		view.layout(200);
+		await timeout(0);
+		const row = view.element.querySelector('.monaco-list-row');
+		assert.ok(row);
+		const click = () => row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+		click();
+		await configuration.setUserConfiguration('explorer.focusEditorOnSingleClick', true);
+		click();
+		assert.deepStrictEqual(openEditor.args.map(([, options]) => options), [
+			{ preserveFocus: true, pinned: false, sideBySide: false },
+			{ preserveFocus: false, pinned: false, sideBySide: false }
+		]);
+	});
 
 	function createView(groups: TestEditorGroupView[], configurationService: TestConfigurationService, editorGroupsService = new TestEditorGroupsService(groups)) {
 		const instantiationService = workbenchInstantiationService({ configurationService: () => configurationService }, store);
