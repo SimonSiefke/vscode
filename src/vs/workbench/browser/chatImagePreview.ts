@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { $, addDisposableListener, EventType } from '../../base/browser/dom.js';
+import { runWhenNearViewport } from '../../base/browser/nearViewport.js';
 import { numberHash } from '../../base/common/hash.js';
 import { raceTimeout } from '../../base/common/async.js';
 import { DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
@@ -46,6 +47,9 @@ const thumbnails = new LinkedMap<string, IChatImageThumbnail>();
  * @param onImageUrl Called with the URL of the image to show. When the thumbnail is already
  * there, this happens before returning, so that an image that is rendered again does not go
  * through its placeholder once more.
+ * @param visibilityTarget The element that shows the image, such as its pill. When given, a
+ * thumbnail that is not there yet is made once this element comes near the visible area,
+ * instead of right away.
  */
 export function createChatImageHoverContent(
 	resource: URI | undefined,
@@ -58,6 +62,7 @@ export function createChatImageHoverContent(
 	imageAlt = '',
 	showImageInHover = true,
 	onImageError?: () => void,
+	visibilityTarget?: HTMLElement,
 ): { readonly element: HTMLElement; readonly disposable: IDisposable } {
 	const disposables = new DisposableStore();
 	const hoverElement = $('.chat-image-hover.chat-attached-context-hover');
@@ -100,10 +105,12 @@ export function createChatImageHoverContent(
 		}));
 	};
 
-	const thumbnail = data ? getOrCreateImageThumbnail(cacheKey, data, CHAT_IMAGE_HOVER_THUMBNAIL_MAX_SIZE, mimeType) : thumbnails.get(cacheKey, Touch.AsNew);
-	if (thumbnail?.blob) {
-		showThumbnail(thumbnail, thumbnail.blob);
-	} else if (thumbnail && data) {
+	const createThumbnail = (data: Uint8Array) => {
+		const thumbnail = getOrCreateImageThumbnail(cacheKey, data, CHAT_IMAGE_HOVER_THUMBNAIL_MAX_SIZE, mimeType);
+		if (thumbnail.blob) {
+			showThumbnail(thumbnail, thumbnail.blob);
+			return;
+		}
 		void thumbnail.pending.then(blob => {
 			if (disposables.isDisposed) {
 				return;
@@ -115,6 +122,18 @@ export function createChatImageHoverContent(
 				showImage(url, false, toDisposable(() => URL.revokeObjectURL(url)));
 			}
 		});
+	};
+
+	const cached = thumbnails.get(cacheKey, Touch.AsNew);
+	if (!data) {
+		if (cached?.blob) {
+			showThumbnail(cached, cached.blob);
+		}
+	} else if (!visibilityTarget || cached?.source === getThumbnailSource(data, CHAT_IMAGE_HOVER_THUMBNAIL_MAX_SIZE, mimeType)) {
+		createThumbnail(data);
+	} else {
+		// Making a thumbnail decodes the whole image, which is wasted on an image that is not shown.
+		disposables.add(runWhenNearViewport(visibilityTarget, () => createThumbnail(data)));
 	}
 
 	return { element: hoverElement, disposable: disposables };
@@ -151,8 +170,12 @@ function createImageThumbnail(data: Uint8Array, maxSize: number, mimeType: strin
 	});
 }
 
+function getThumbnailSource(data: Uint8Array, maxSize: number, mimeType: string): string {
+	return `${maxSize}:${data.byteLength}:${mimeType}:${hashImageBytes(data)}`;
+}
+
 function getOrCreateImageThumbnail(cacheKey: string, data: Uint8Array, maxSize: number, mimeType: string): IChatImageThumbnail {
-	const source = `${maxSize}:${data.byteLength}:${mimeType}:${hashImageBytes(data)}`;
+	const source = getThumbnailSource(data, maxSize, mimeType);
 	const cached = thumbnails.get(cacheKey, Touch.AsNew);
 	if (cached?.source === source) {
 		return cached;
