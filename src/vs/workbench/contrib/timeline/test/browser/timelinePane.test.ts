@@ -13,7 +13,7 @@ import { IConfigurationChangeEvent } from '../../../../../platform/configuration
 import { MockContextKeyService, MockKeybindingService } from '../../../../../platform/keybinding/test/common/mockKeybindingService.js';
 import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { IProgressService, Progress } from '../../../../../platform/progress/common/progress.js';
-import { TimelineActionRunner, TimelineKeyboardNavigationLabelProvider, TimelinePane, TimelinePaneCommands, TimelineTreeRenderer } from '../../browser/timelinePane.js';
+import { TimelineActionRunner, TimelineKeyboardNavigationLabelProvider, TimelinePane, TimelinePaneCommands, TimelineSourceFilterActions, TimelineTreeRenderer } from '../../browser/timelinePane.js';
 import { Event } from '../../../../../base/common/event.js';
 import { InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { ContextKeyService } from '../../../../../platform/contextkey/browser/contextKeyService.js';
@@ -335,10 +335,9 @@ suite('TimelinePane', () => {
 		const menuService = store.add(new MenuService(NullCommandService, new MockKeybindingService(), storageService));
 		const sources = ['timelineDemo', 'timelineDemo.failure', 'failure', 'other"timelineDemo', '[', 'other', ','].map(id => ({ id, label: id }));
 		storageService.store('timeline.excludeSources', ['timelineDemo.failure', 'other"timelineDemo'], StorageScope.PROFILE, StorageTarget.USER);
-		store.add(new TimelinePaneCommands(
-			upcastPartial<TimelinePane>({ id: 'timeline' }),
+		store.add(new TimelineSourceFilterActions(
 			upcastPartial<ITimelineService>({ onDidChangeProviders: Event.None, getSources: () => sources }),
-			storageService, contextKeyService, menuService,
+			storageService,
 		));
 
 		const unchecked = () => menuService.getMenuActions(MenuId.TimelineFilterSubMenu, contextKeyService)
@@ -353,13 +352,12 @@ suite('TimelinePane', () => {
 
 	test('inline and context menus of an item get the same selection context', () => {
 		const overlays: Record<string, unknown>[] = [];
-		const commands = store.add(new TimelinePaneCommands(
-			upcastPartial<TimelinePane>({ id: 'timeline' }),
-			upcastPartial<ITimelineService>({ onDidChangeProviders: Event.None, getSources: () => [] }),
-			store.add(new InMemoryStorageService()),
-			upcastPartial<IContextKeyService>({ createOverlay: overlay => { overlays.push(Object.fromEntries(overlay)); return upcastPartial<IContextKeyService>({}); } }),
-			upcastPartial<IMenuService>({ getMenuActions: () => [] }),
-		));
+		// Exercise the item contexts without registering process-wide timeline actions.
+		const commands: Pick<TimelinePaneCommands, 'getItemActions' | 'getItemContextActions'> = Object.assign(Object.create(TimelinePaneCommands.prototype), {
+			pane: upcastPartial<TimelinePane>({ id: 'timeline' }),
+			contextKeyService: upcastPartial<IContextKeyService>({ createOverlay: overlay => { overlays.push(Object.fromEntries(overlay)); return upcastPartial<IContextKeyService>({}); } }),
+			menuService: upcastPartial<IMenuService>({ getMenuActions: () => [] }),
+		});
 		const item = (handle: string, resourceUri?: URI): TimelineItem => ({ source: 'B', handle, label: handle, timestamp: 1, contextValue: 'commit', resourceUri });
 		const selection = [item('B|1', uri), item('B|2', uri)];
 
