@@ -5,6 +5,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
+import { TestConfigurationService } from '../../../configuration/test/common/testConfigurationService.js';
 import { IOpenerService } from '../../../opener/common/opener.js';
 import { MarkdownRendererService } from '../../browser/markdownRenderer.js';
 
@@ -16,7 +17,7 @@ suite('MarkdownRendererService', () => {
 			open() {
 				return Promise.resolve(true);
 			}
-		} as unknown as IOpenerService);
+		} as unknown as IOpenerService, new TestConfigurationService());
 		let factoryCalls = 0;
 
 		service.setDefaultCodeBlockRenderer(async () => {
@@ -38,7 +39,7 @@ suite('MarkdownRendererService', () => {
 			open() {
 				return Promise.resolve(true);
 			}
-		} as unknown as IOpenerService);
+		} as unknown as IOpenerService, new TestConfigurationService());
 		let factoryCalls = 0;
 		let renderCalls = 0;
 

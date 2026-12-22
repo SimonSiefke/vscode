@@ -5,7 +5,7 @@
 
 import { RunOnceScheduler } from '../../../base/common/async.js';
 import { DebounceEmitter, Emitter, Event } from '../../../base/common/event.js';
-import { DisposableStore, Disposable, IDisposable } from '../../../base/common/lifecycle.js';
+import { Disposable, DisposableMap, DisposableStore, IDisposable } from '../../../base/common/lifecycle.js';
 import { IMenu, IMenuActionOptions, IMenuChangeEvent, IMenuCreateOptions, IMenuItem, IMenuItemActionOptions, IMenuItemHide, IMenuService, isIMenuItem, isISubmenuItem, ISubmenuItem, MenuId, MenuItemAction, MenuRegistry, SubmenuItemAction } from './actions.js';
 import { ICommandAction, ILocalizedString } from '../../action/common/action.js';
 import { ICommandService } from '../../commands/common/commands.js';
@@ -55,8 +55,7 @@ class PersistedMenuHideState implements IDisposable {
 	private static readonly _key = 'menu.hiddenCommands';
 
 	private readonly _disposables = new DisposableStore();
-	private readonly _onDidChange = new Emitter<void>();
-	readonly onDidChange: Event<void> = this._onDidChange.event;
+	private readonly _changeEmitters = this._disposables.add(new DisposableMap<MenuId, Emitter<void>>());
 
 	private _ignoreChangeEvent: boolean = false;
 	private _data: Record<string, string[] | undefined>;
@@ -80,13 +79,31 @@ class PersistedMenuHideState implements IDisposable {
 					console.log('FAILED to read storage after UPDATE', err);
 				}
 			}
-			this._onDidChange.fire();
+			// The storage key covers all menus, including submenus inlined in other toolbars.
+			for (const emitter of this._changeEmitters.values()) {
+				emitter.fire();
+			}
 		}));
 	}
 
 	dispose() {
-		this._onDidChange.dispose();
 		this._disposables.dispose();
+	}
+
+	onDidChange(menu: MenuId, listener: () => void): IDisposable {
+		if (this._disposables.isDisposed) {
+			return Disposable.None;
+		}
+
+		// Repeated toolbars share a channel without counting every open menu against the same listener limit.
+		let emitter = this._changeEmitters.get(menu);
+		if (!emitter) {
+			emitter = new Emitter<void>({
+				onDidRemoveLastListener: () => this._changeEmitters.deleteAndDispose(menu)
+			});
+			this._changeEmitters.set(menu, emitter);
+		}
+		return emitter.event(listener);
 	}
 
 	isModifiedFromDefault(menu: MenuId, commandId: string): boolean {
@@ -414,6 +431,17 @@ class MenuInfo extends MenuInfoSnapshot {
 	}
 }
 
+/**
+ * The visible and enabled menu items of a menu, in the order of its actions. Unlike
+ * `IMenuService.getMenuActions`, this creates no actions, which is much cheaper for
+ * large menus that only need the commands, such as the command palette.
+ */
+export function getEnabledMenuItems(id: MenuId, contextKeyService: IContextKeyService): IMenuItem[] {
+	return MenuRegistry.getMenuItems(id)
+		.filter((item): item is IMenuItem => isIMenuItem(item) && contextKeyService.contextMatchesRules(item.when) && contextKeyService.contextMatchesRules(item.command.precondition))
+		.sort(MenuInfo.compareMenuItems);
+}
+
 class MenuImpl implements IMenu {
 
 	private readonly _menuInfo: MenuInfo;
@@ -488,7 +516,7 @@ class MenuImpl implements IMenu {
 					this._onDidChange.fire({ menu: this, isStructuralChange, isEnablementChange, isToggleChange });
 				}
 			}));
-			lazyListener.add(hiddenStates.onDidChange(e => {
+			lazyListener.add(hiddenStates.onDidChange(id, () => {
 				this._cachedActionGroups.clear();
 				this._onDidChange.fire({ menu: this, isStructuralChange: true, isEnablementChange: false, isToggleChange: false });
 			}));
@@ -533,6 +561,8 @@ class MenuImpl implements IMenu {
 
 class MenuItemHide implements IMenuItemHide {
 
+	readonly isHidden: boolean;
+
 	private _hide: IAction | undefined;
 	private _toggle: IAction | undefined;
 
@@ -541,10 +571,9 @@ class MenuItemHide implements IMenuItemHide {
 		private readonly _id: string,
 		private readonly _title: string,
 		private readonly _states: PersistedMenuHideState
-	) { }
-
-	get isHidden(): boolean {
-		return this._states.isHidden(this._menu, this._id);
+	) {
+		// snapshot at creation time, consumers compare it across menu rebuilds
+		this.isHidden = _states.isHidden(_menu, _id);
 	}
 
 	get isModifiedFromDefault(): boolean {
@@ -564,7 +593,7 @@ class MenuItemHide implements IMenuItemHide {
 			id: `toggle/${this._menu.id}/${this._id}`,
 			label: this._title,
 			checked: !this.isHidden,
-			run: () => this._states.updateHidden(this._menu, this._id, !this.isHidden)
+			run: () => this._states.updateHidden(this._menu, this._id, !this._states.isHidden(this._menu, this._id))
 		});
 	}
 }
