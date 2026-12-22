@@ -58,7 +58,7 @@ suite('WebviewInput', () => {
 	test('queued window title update cannot recreate a disposed panel decoration', async () => {
 		const instantiationService = workbenchInstantiationService(undefined, store);
 		const originalTitle = mainWindow.document.title;
-		const clock = sinon.useFakeTimers();
+		const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 		try {
 			const activeChanges = store.add(new Emitter<void>());
 			const decorations = store.add(instantiationService.createInstance(DecorationsService));

@@ -4,23 +4,28 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import sinon from 'sinon';
+import sinon, { createSandbox } from 'sinon';
 import { IListRenderer, IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.js';
 import { List } from '../../../../../base/browser/ui/list/listWidget.js';
+import { timeout } from '../../../../../base/common/async.js';
+import { Emitter, Event } from '../../../../../base/common/event.js';
+import { isDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
-import { isDisposable } from '../../../../../base/common/lifecycle.js';
+import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
+import { CloseEditorAction, UnpinEditorAction } from '../../../../browser/parts/editor/editorActions.js';
+import { IViewContainerModel, IViewDescriptorService, ViewContainer, ViewContainerLocation } from '../../../../common/views.js';
+import { IEditorGroupsService } from '../../../../services/editor/common/editorGroupsService.js';
 import { OpenEditor } from '../../common/files.js';
-import { findFirstDirtyEditor, OpenEditorRenderer } from '../../browser/views/openEditorsView.js';
-import { TestEditorGroupView, TestEditorInput, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
+import { findFirstDirtyEditor, OpenEditorRenderer, OpenEditorsView } from '../../browser/views/openEditorsView.js';
+import { TestEditorGroupsService, TestEditorGroupView, TestEditorInput, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { DEFAULT_LABELS_CONTAINER, ResourceLabels } from '../../../../browser/labels.js';
 import { DecorationsService } from '../../../../services/decorations/browser/decorationsService.js';
 import { IDecorationsService } from '../../../../services/decorations/common/decorations.js';
-import { Emitter, Event } from '../../../../../base/common/event.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
-import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IKeybindingService } from '../../../../../platform/keybinding/common/keybinding.js';
-import { mock } from '../../../../../base/test/common/mock.js';
 import { IOverlayWebview } from '../../../webview/browser/webview.js';
 import { WebviewInput } from '../../../webviewPanel/browser/webviewEditorInput.js';
 
@@ -63,6 +68,46 @@ suite('Files - OpenEditorsView', () => {
 		}));
 	}
 
+	test('single-click can focus an open editor without pinning it even in double-click mode', async () => {
+		const configuration = new TestConfigurationService({ explorer: {}, 'workbench.list.openMode': 'doubleClick' });
+		const instantiationService = workbenchInstantiationService({ configurationService: () => configuration }, store);
+		instantiationService.stubInstance(CloseEditorAction, { id: CloseEditorAction.ID });
+		instantiationService.stubInstance(UnpinEditorAction, { id: UnpinEditorAction.ID });
+		instantiationService.stub(IOpenerService, {});
+		instantiationService.stub(IViewDescriptorService, {
+			onDidChangeLocation: Event.None,
+			getViewLocationById: () => ViewContainerLocation.Sidebar,
+			getViewDescriptorById: () => null,
+			getViewContainerByViewId: () => upcastPartial<ViewContainer>({ id: 'testExplorerContainer' }),
+			getDefaultContainerById: () => null,
+			getViewContainerModel: () => upcastPartial<IViewContainerModel>({ visibleViewDescriptors: [], onDidChangeContainerInfo: Event.None, onDidChangeAllViewDescriptors: Event.None }),
+		});
+		const group = new TestEditorGroupView(1);
+		group.editors = [store.add(new TestEditorInput(URI.parse('test:/preview'), 'testEditor'))];
+		group.count = group.editors.length;
+		const groups = new TestEditorGroupsService([group]);
+		instantiationService.stub(IEditorGroupsService, groups);
+		const sandbox = createSandbox();
+		store.add(toDisposable(() => sandbox.restore()));
+		sandbox.stub(groups, 'activateGroup').returns(group);
+		const openEditor = sandbox.stub(group, 'openEditor').resolves();
+
+		const view = store.add(instantiationService.createInstance(OpenEditorsView, { id: OpenEditorsView.ID, title: 'Open Editors' }));
+		view.render();
+		view.layout(200);
+		await timeout(0);
+		const row = view.element.querySelector('.monaco-list-row');
+		assert.ok(row);
+		const click = () => row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+		click();
+		await configuration.setUserConfiguration('explorer.focusEditorOnSingleClick', true);
+		click();
+		assert.deepStrictEqual(openEditor.args.map(([, options]) => options), [
+			{ preserveFocus: true, pinned: false, sideBySide: false },
+			{ preserveFocus: false, pinned: false, sideBySide: false }
+		]);
+	});
+
 	function createEditorList(onDidChangeVisibility: Event<boolean> = DEFAULT_LABELS_CONTAINER.onDidChangeVisibility) {
 		const instantiationService = workbenchInstantiationService(undefined, store);
 		const configurationService = new TestConfigurationService({ explorer: { decorations: { colors: true, badges: true } } });
@@ -100,7 +145,7 @@ suite('Files - OpenEditorsView', () => {
 	}
 
 	test('pooled editor labels do not restore cleared decorations after a delayed notification', async () => {
-		const clock = sinon.useFakeTimers();
+		const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 		try {
 			const { list, container, decorations, changes, calls, cache } = createEditorList();
 			const group = new TestEditorGroupView(1);
@@ -137,7 +182,7 @@ suite('Files - OpenEditorsView', () => {
 
 	for (const hidden of [true, false]) {
 		test(`disposed webview labels stay cleared before ${hidden ? 'hidden' : 'visible'} rows are removed`, async () => {
-			const clock = sinon.useFakeTimers();
+			const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 			try {
 				const visibility = store.add(new Emitter<boolean>());
 				const { instantiationService, list, container, changes, calls, cache } = createEditorList(visibility.event);

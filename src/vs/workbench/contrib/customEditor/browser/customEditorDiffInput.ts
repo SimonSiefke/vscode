@@ -100,6 +100,9 @@ export class CustomEditorDiffInput extends LazilyResolvedWebviewEditorInput impl
 		if (this.isReadonly()) {
 			capabilities |= EditorInputCapabilities.Readonly;
 		}
+		if (this.customEditorService.getCustomEditorCapabilities(this.viewType)?.isTextEditor) {
+			capabilities |= EditorInputCapabilities.UsesTextModel;
+		}
 		return capabilities;
 	}
 
@@ -333,6 +336,9 @@ export class CustomEditorSideBySideDiffInput extends LazilyResolvedWebviewEditor
 		let capabilities = EditorInputCapabilities.Singleton | EditorInputCapabilities.CanDropIntoEditor;
 		if (this.isReadonly()) {
 			capabilities |= EditorInputCapabilities.Readonly;
+		}
+		if (this.customEditorService.getCustomEditorCapabilities(this.viewType)?.isTextEditor) {
+			capabilities |= EditorInputCapabilities.UsesTextModel;
 		}
 		return capabilities;
 	}
