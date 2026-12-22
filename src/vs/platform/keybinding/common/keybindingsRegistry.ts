@@ -8,7 +8,7 @@ import { OperatingSystem, OS } from '../../../base/common/platform.js';
 import { CommandsRegistry, ICommandHandler, ICommandMetadata } from '../../commands/common/commands.js';
 import { ContextKeyExpression } from '../../contextkey/common/contextkey.js';
 import { Registry } from '../../registry/common/platform.js';
-import { combinedDisposable, DisposableStore, IDisposable, toDisposable } from '../../../base/common/lifecycle.js';
+import { combinedDisposable, DisposableStore, IDisposable, markAsDisposed, toDisposable, trackDisposable } from '../../../base/common/lifecycle.js';
 import { LinkedList } from '../../../base/common/linkedList.js';
 
 export interface IKeybindingItem {
@@ -116,6 +116,26 @@ export interface IKeybindingsRegistry {
 	getKeybindingAliases(): IKeybindingAlias[];
 }
 
+class DefaultKeybindingRegistration implements IDisposable {
+	constructor(
+		private _registration: IDisposable | undefined,
+		private readonly _registry: KeybindingsRegistryImpl,
+	) {
+		trackDisposable(this);
+	}
+
+	dispose(): void {
+		const registration = this._registration;
+		if (!registration) {
+			return;
+		}
+		this._registration = undefined;
+		markAsDisposed(this);
+		registration.dispose();
+		this._registry._invalidateKeybindingCache();
+	}
+}
+
 /**
  * Stores all built-in and extension-provided keybindings (but not ones that user defines themselves)
  */
@@ -179,8 +199,7 @@ class KeybindingsRegistryImpl implements IKeybindingsRegistry {
 			}
 		}
 
-		const removeRule = this._coreKeybindingRules.push(rule);
-		result.add(toDisposable(() => { removeRule(); }));
+		result.add(this._coreKeybindingRules.pushDisposable(rule));
 
 		return result;
 	}
@@ -223,7 +242,7 @@ class KeybindingsRegistryImpl implements IKeybindingsRegistry {
 	}
 
 	private _registerDefaultKeybinding(keybinding: Keybinding, commandId: string, commandArgs: any, weight1: number, weight2: number, when: ContextKeyExpression | null | undefined, systemWide: boolean | undefined, repeat: ContextKeyExpression | undefined): IDisposable {
-		const remove = this._coreKeybindings.push({
+		const registration = this._coreKeybindings.pushDisposable({
 			keybinding: keybinding,
 			command: commandId,
 			commandArgs: commandArgs,
@@ -237,10 +256,11 @@ class KeybindingsRegistryImpl implements IKeybindingsRegistry {
 		});
 		this._cachedMergedKeybindings = null;
 
-		return toDisposable(() => {
-			remove();
-			this._cachedMergedKeybindings = null;
-		});
+		return new DefaultKeybindingRegistration(registration, this);
+	}
+
+	_invalidateKeybindingCache(): void {
+		this._cachedMergedKeybindings = null;
 	}
 
 	public getDefaultKeybindings(): IKeybindingItem[] {
