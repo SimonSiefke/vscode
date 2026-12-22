@@ -10,8 +10,8 @@
 	text-overflow: ellipsis;
 }
 
-.monaco-action-bar .action-item > .action-label.extension-action.label,
-.monaco-action-bar .action-dropdown-item > .action-label.extension-action.label {
+.monaco-action-bar .action-item > .action-label.label.extension-action,
+.monaco-action-bar .action-dropdown-item > .action-label.label.extension-action {
 	padding: 0 5px;
 }
 
@@ -19,13 +19,13 @@
 	padding: 0;
 }
 
-.monaco-action-bar .action-item .action-label.extension-action.label {
+.monaco-action-bar .action-item .action-label.label.extension-action {
 	outline-offset: 1px;
 }
 
 .monaco-action-bar .action-item .action-label.extension-action.text,
-.monaco-action-bar .action-item .action-label.extension-action.label,
-.monaco-action-bar .action-dropdown-item .action-label.extension-action.label {
+.monaco-action-bar .action-item .action-label.label.extension-action,
+.monaco-action-bar .action-dropdown-item .action-label.label.extension-action {
 	width: auto;
 	height: auto;
 	line-height: 14px;
@@ -48,11 +48,11 @@ and their geometry, from actionbar.css. */
 	display: none;
 }
 
-.monaco-action-bar .action-item.action-dropdown-item > .action-dropdown-item-separator > div {
+.action-dropdown-item-separator-line {
 	background-color: var(--vscode-extensionButton-separator, var(--vscode-extensionButton-border));
 }
 
-.vscode-high-contrast .monaco-action-bar .action-item.action-dropdown-item > .action-dropdown-item-separator > div {
+.vscode-high-contrast .action-dropdown-item-separator-line {
 	background-color: var(--vscode-button-border);
 }
 
@@ -78,9 +78,9 @@ and their geometry, from actionbar.css. */
 }
 
 .monaco-action-bar .action-item:not(.disabled) .action-label.extension-action.text,
-.monaco-action-bar .action-item:not(.disabled) .action-label.extension-action.label,
-.monaco-action-bar .action-item .action-label.extension-action.icon,
-.monaco-action-bar .action-dropdown-item .action-label.extension-action.label {
+.monaco-action-bar .action-item:not(.disabled) .action-label.label.extension-action,
+.monaco-action-bar .action-item .action-label.icon.extension-action,
+.monaco-action-bar .action-dropdown-item .action-label.label.extension-action {
 	margin-top: 2px;
 	/* margin for outline */
 }
@@ -107,15 +107,15 @@ and their geometry, from actionbar.css. */
 	display: none;
 }
 
-.monaco-action-bar .action-item.disabled .action-label.extension-action.label {
+.monaco-action-bar .action-item.disabled .action-label.label.extension-action {
 	opacity: 0.4 !important;
 }
 
-.monaco-action-bar .action-item.checkbox-action-item.disabled {
+.monaco-action-bar .action-item.disabled.checkbox-action-item {
 	display: none;
 }
 
-.monaco-action-bar .extension-action.label {
+.monaco-action-bar .label.extension-action {
 	display: inherit;
 }
 

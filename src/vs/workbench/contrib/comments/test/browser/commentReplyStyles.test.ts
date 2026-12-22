@@ -39,7 +39,7 @@ suite('Floating comment reply styles', () => {
 		const reply = dom.append(form, dom.$('button.review-thread-reply-button'));
 		reply.textContent = 'Reply...';
 		const inputBox = dom.append(editor, dom.$('.monaco-inputbox'));
-		const input = dom.append(dom.append(inputBox, dom.$('.ibwrapper')), dom.$('input.input'));
+		const input = dom.append(dom.append(inputBox, dom.$('.ibwrapper')), dom.$('input.input.monaco-inputbox-input'));
 		const inputStyle = mainWindow.getComputedStyle(input);
 		const replyStyle = mainWindow.getComputedStyle(reply);
 		const measurements = [200, 400].map(width => {

@@ -53,7 +53,7 @@ suite('Mobile composer presentation', () => {
 			const actionBar = dom.append(execute, dom.$('.monaco-action-bar'));
 			const actions = dom.append(actionBar, dom.$('ul.actions-container'));
 			const item = dom.append(actions, dom.$('li.action-item.chat-submit-button'));
-			const submit = dom.append(item, dom.$('a.action-label.codicon.codicon-arrow-up', { role: 'button' }));
+			const submit = dom.append(item, dom.$('a.action-label.chat-submit-action-label.codicon.codicon-arrow-up', { role: 'button' }));
 			const configurationItem = dom.append(actions, dom.$('li.action-item'));
 			const configurationSlot = dom.append(configurationItem, dom.$('.sessions-chat-picker-slot.sessions-chat-picker-slot-mobile-config'));
 			const configuration = dom.append(configurationSlot, dom.$('a.action-label', { role: 'button' }));
@@ -139,7 +139,7 @@ suite('Mobile composer presentation', () => {
 			const cells = ['dictation', 'voice', 'listen', 'mute'].map(mode =>
 				dom.append(reel, dom.$(`button.monaco-segmented-icon-toggle-cell.chat-voice-input-mode-cell.${mode}`, { type: 'button', 'aria-label': mode })));
 			const submitItem = dom.append(actions, dom.$('li.action-item.chat-submit-button'));
-			const submit = dom.append(submitItem, dom.$('a.action-label.codicon.codicon-arrow-up', { role: 'button' }));
+			const submit = dom.append(submitItem, dom.$('a.action-label.chat-submit-action-label.codicon.codicon-arrow-up', { role: 'button' }));
 
 			const states = [[0, 1], [0], [1, 2], [1, 3]].map(visible => {
 				voice.classList.toggle('single', visible.length === 1);

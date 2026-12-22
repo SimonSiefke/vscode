@@ -36,7 +36,7 @@
 	line-height: 1;
 }
 
-.icon-select-box .icon-select-icons-container > .icon-container.focused:not(.current) {
+.icon-select-box .icon-select-icons-container > .focused:not(.current).icon-container {
 	background-color: var(--vscode-list-inactiveSelectionBackground);
 	color: var(--vscode-list-inactiveSelectionForeground);
 }

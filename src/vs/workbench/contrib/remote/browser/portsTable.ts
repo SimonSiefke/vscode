@@ -91,6 +91,7 @@ export class PortsTableCellRenderer<T, TCell extends IPortsTableCell<T> = IPorts
 		templateDisposables.add(elementDisposables);
 		const label = templateDisposables.add(new IconLabel(cell,
 			{
+				extraClasses: ['ports-view-item-label'],
 				supportHighlights: true,
 				hoverDelegate: this._hoverDelegate
 			}));

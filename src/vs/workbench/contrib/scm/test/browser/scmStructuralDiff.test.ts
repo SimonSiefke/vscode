@@ -673,7 +673,7 @@ suite('SCM structural diff tree', () => {
 			const groupContents = createRow(0);
 			const groupRow = groupContents.parentElement;
 			assert.ok(groupRow);
-			const group = append(groupContents, $('.resource-group'));
+			const group = append(groupContents, $('.resource-group.scm-tree-item'));
 			const groupName = append(group, $('.name'));
 			groupName.textContent = 'A very long resource group name that must leave room for the count';
 			const groupActions = append(group, $('.actions'));
@@ -699,7 +699,7 @@ suite('SCM structural diff tree', () => {
 				const fileContents = createRow(0);
 				const fileListRow = fileContents.parentElement;
 				assert.ok(fileListRow);
-				const fileRow = append(fileContents, $('.resource'));
+				const fileRow = append(fileContents, $('.resource.scm-tree-item'));
 				const fileLabel = labels.create(append(fileRow, $('.name')));
 				const fileActions = append(fileLabel.element, $('.actions'));
 				append(fileActions, $('div')).style.width = '44px';

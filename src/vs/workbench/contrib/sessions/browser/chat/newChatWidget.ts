@@ -75,7 +75,7 @@ import { SessionInputBannerWidget } from '../sessionInputBanners/sessionInputBan
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { ChatInputTipPresenter } from '../../../chat/browser/widget/input/chatInputTipPresenter.js';
-import { chatInputStackClass, chatInputStackSlotClass, chatInputSurfaceStackClass, ChatInputStackSlot, setChatInputStackSlot } from '../../../chat/browser/widget/input/chatInputStack.js';
+import { chatInputStackClass, chatInputStackSlotClass, chatInputSurfaceStackClass, ChatInputStackSlot, refreshChatInputStack, setChatInputStackSlot } from '../../../chat/browser/widget/input/chatInputStack.js';
 import { IChatPetService } from '../../../chat/browser/chatPetService.js';
 import { IChatWidget } from '../../../chat/browser/chat.js';
 import { IChatContextPickService } from '../../../chat/browser/attachments/chatContextPickService.js';
@@ -1340,6 +1340,7 @@ export class NewChatWidget extends Disposable {
 			}));
 		}
 
+		refreshChatInputStack(chatWidgetContent);
 		chatWidgetContainer.classList.add('revealed');
 	}
 

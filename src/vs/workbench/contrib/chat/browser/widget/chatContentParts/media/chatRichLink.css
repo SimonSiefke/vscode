@@ -144,79 +144,64 @@
 	color: var(--vscode-charts-red);
 }
 
-.chat-rich-link[data-chat-rich-link-status='success'] .chat-rich-link-primary-status {
+.chat-rich-link.chat-rich-link-primary-success .chat-rich-link-primary-status {
 	color: var(--vscode-charts-green);
 }
 
-.chat-rich-link[data-chat-rich-link-secondary-status='success'] .chat-rich-link-secondary-status {
+.chat-rich-link.chat-rich-link-secondary-success .chat-rich-link-secondary-status {
 	color: var(--vscode-charts-green);
 }
 
-.chat-rich-link[data-chat-rich-link-status='warning'] .chat-rich-link-primary-status,
-.chat-rich-link[data-chat-rich-link-secondary-status='warning'] .chat-rich-link-secondary-status,
-.chat-rich-link[data-chat-rich-link-status='pending'] .chat-rich-link-primary-status,
-.chat-rich-link[data-chat-rich-link-secondary-status='pending'] .chat-rich-link-secondary-status {
+.chat-rich-link.chat-rich-link-primary-warning .chat-rich-link-primary-status,
+.chat-rich-link.chat-rich-link-secondary-warning .chat-rich-link-secondary-status,
+.chat-rich-link.chat-rich-link-primary-pending .chat-rich-link-primary-status,
+.chat-rich-link.chat-rich-link-secondary-pending .chat-rich-link-secondary-status {
 	color: var(--vscode-editorWarning-foreground);
 }
 
-.chat-rich-link[data-chat-rich-link-status='error'] .chat-rich-link-primary-status,
-.chat-rich-link[data-chat-rich-link-secondary-status='error'] .chat-rich-link-secondary-status {
+.chat-rich-link.chat-rich-link-primary-error .chat-rich-link-primary-status,
+.chat-rich-link.chat-rich-link-secondary-error .chat-rich-link-secondary-status {
 	color: var(--vscode-errorForeground);
 }
 
-.chat-rich-link[data-chat-rich-link-status='open'] .chat-rich-link-primary-status {
+.chat-rich-link.chat-rich-link-primary-open .chat-rich-link-primary-status {
 	color: var(--vscode-charts-green);
 }
 
-.chat-rich-link[data-chat-rich-link-kind='issue'][data-chat-rich-link-status='closed'] .chat-rich-link-primary-status,
-.chat-rich-link[data-chat-rich-link-status='merged'] .chat-rich-link-primary-status {
+.chat-rich-link.chat-rich-link-kind-issue.chat-rich-link-primary-closed .chat-rich-link-primary-status,
+.chat-rich-link.chat-rich-link-primary-merged .chat-rich-link-primary-status {
 	color: var(--vscode-charts-purple);
 }
 
-.chat-rich-link[data-chat-rich-link-kind='pullRequest'][data-chat-rich-link-status='closed'] .chat-rich-link-primary-status {
+.chat-rich-link.chat-rich-link-kind-pull-request.chat-rich-link-primary-closed .chat-rich-link-primary-status {
 	color: var(--vscode-charts-red);
 }
 
-.chat-rich-link[data-chat-rich-link-status='draft'] .chat-rich-link-primary-status,
-.chat-rich-link[data-chat-rich-link-status='notPlanned'] .chat-rich-link-primary-status {
+.chat-rich-link.chat-rich-link-primary-draft .chat-rich-link-primary-status,
+.chat-rich-link.chat-rich-link-primary-notPlanned .chat-rich-link-primary-status {
 	color: var(--vscode-descriptionForeground);
 }
 
-.chat-rich-link[data-chat-rich-link-kind='pullRequest'][data-chat-rich-link-secondary-status='error'] .chat-rich-link-secondary-status {
+.chat-rich-link.chat-rich-link-kind-pull-request.chat-rich-link-secondary-error .chat-rich-link-secondary-status {
 	color: var(--vscode-charts-red);
 }
 
-.chat-rich-link:is(
-	[data-chat-rich-link-kind='issue'],
-	[data-chat-rich-link-kind='pullRequest']
-) .chat-rich-link-reference,
-.chat-rich-link[data-chat-rich-link-kind='issue'] .chat-rich-link-primary-status .chat-rich-link-status-label,
-.chat-rich-link[data-chat-rich-link-kind='pullRequest'] .chat-rich-link-status .chat-rich-link-status-label {
+.chat-rich-link.chat-rich-link-github .chat-rich-link-reference,
+.chat-rich-link.chat-rich-link-kind-issue .chat-rich-link-primary-status .chat-rich-link-status-label,
+.chat-rich-link.chat-rich-link-kind-pull-request .chat-rich-link-status .chat-rich-link-status-label {
 	display: none;
 }
 
-.chat-rich-link:is(
-	[data-chat-rich-link-kind='session'],
-	[data-chat-rich-link-kind='chat']
-) :is(
-	.chat-rich-link-detail,
-	.chat-rich-link-reference,
-	.chat-rich-link-changes,
-	.chat-rich-link-secondary-status,
-	.chat-rich-link-primary-status,
-	.chat-rich-link-status-label
-) {
+.chat-rich-link.chat-rich-link-session .chat-rich-link-detail,
+.chat-rich-link.chat-rich-link-session .chat-rich-link-reference,
+.chat-rich-link.chat-rich-link-session .chat-rich-link-changes,
+.chat-rich-link.chat-rich-link-session .chat-rich-link-secondary-status,
+.chat-rich-link.chat-rich-link-session .chat-rich-link-primary-status,
+.chat-rich-link.chat-rich-link-session .chat-rich-link-status-label {
 	display: none;
 }
 
-.chat-rich-link:is(
-	[data-chat-rich-link-kind='session'],
-	[data-chat-rich-link-kind='chat']
-):is(
-	[data-chat-rich-link-status='pending'],
-	[data-chat-rich-link-status='warning'],
-	[data-chat-rich-link-status='error']
-) .chat-rich-link-primary-status {
+.chat-rich-link.chat-rich-link-session.chat-rich-link-session-alert .chat-rich-link-primary-status {
 	display: inline-flex;
 }
 

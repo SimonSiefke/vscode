@@ -574,7 +574,7 @@ suite('Sessions Chat Background Tint', () => {
 		const host = append(mainWindow.document.body, $('.agent-sessions-workbench'));
 		disposables.add(toDisposable(() => host.remove()));
 		const widget = append(host, $('.action-widget'));
-		const row = append(append(widget, $('.monaco-list.keyboard-navigation')), $('.monaco-list-row.action.focused'));
+		const row = append(append(widget, $('.monaco-list.keyboard-navigation')), $('.monaco-list-row.action.focused.action-widget-list-row'));
 		const style = getWindow(row).getComputedStyle(row);
 		host.style.setProperty(asCssVariableName(menuSelectionBorder), '#0069cc');
 		const withoutTint = style.outlineColor;
