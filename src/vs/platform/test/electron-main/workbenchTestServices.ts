@@ -44,6 +44,7 @@ export class TestLifecycleMainService implements ILifecycleMainService {
 	onBeforeCloseWindow = Event.None;
 
 	wasRestarted = false;
+	willRestart = false;
 	quitRequested = false;
 
 	phase = LifecycleMainPhase.Ready;
