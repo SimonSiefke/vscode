@@ -223,26 +223,26 @@ function createActionGroups(
 	for (const [id, items] of menuGroups) {
 		const groupTitle = MenuRegistry.getMenuGroup(menuId, id)?.title;
 		const actionOptions: IMenuItemActionOptions | undefined = groupTitle ? { ...options, groupTitle } : options;
-		const activeActions: Array<MenuItemAction | SubmenuItemAction> = [];
+		let activeActions: Array<MenuItemAction | SubmenuItemAction> | undefined;
 		for (const item of items) {
 			const isMenuItem = isIMenuItem(item);
 			if (isMenuItem) {
 				hiddenStates.setDefaultState(menuId, item.command.id, !!item.isHiddenByDefault);
 			}
 
-			const menuHide = createMenuHide(menuId, isMenuItem ? item.command : item, hiddenStates);
+			const menuHide = options?.skipMenuHideActions ? undefined : createMenuHide(menuId, isMenuItem ? item.command : item, hiddenStates);
 			if (isMenuItem) {
-				const menuKeybinding = createConfigureKeybindingAction(commandService, keybindingService, item.command.id, item.when);
-				activeActions.push(new MenuItemAction(item.command, item.alt, actionOptions, menuHide, menuKeybinding, contextKeyService, commandService));
+				const menuKeybinding = options?.skipConfigureKeybindingAction ? undefined : () => createConfigureKeybindingAction(commandService, keybindingService, item.command.id, item.when);
+				(activeActions ??= []).push(new MenuItemAction(item.command, item.alt, actionOptions, menuHide, menuKeybinding, contextKeyService, commandService));
 			} else {
 				const groups = createMenuActionGroups(item.submenu, options, hiddenStates, commandService, keybindingService, contextKeyService);
 				const submenuActions = Separator.join(...groups.map(g => g[1]));
 				if (submenuActions.length > 0) {
-					activeActions.push(new SubmenuItemAction(item, menuHide, submenuActions, item.toggled ? contextKeyService.contextMatchesRules(item.toggled) : undefined, groupTitle));
+					(activeActions ??= []).push(new SubmenuItemAction(item, menuHide, submenuActions, item.toggled ? contextKeyService.contextMatchesRules(item.toggled) : undefined, groupTitle));
 				}
 			}
 		}
-		if (activeActions.length > 0) {
+		if (activeActions && activeActions.length > 0) {
 			result.push([id, activeActions]);
 		}
 	}
@@ -519,38 +519,49 @@ class MenuImpl implements IMenu {
 	}
 }
 
-function createMenuHide(menu: MenuId, command: ICommandAction | ISubmenuItem, states: PersistedMenuHideState): IMenuItemHide {
+class MenuItemHide implements IMenuItemHide {
 
+	readonly isHidden: boolean;
+
+	private _hide: IAction | undefined;
+	private _toggle: IAction | undefined;
+
+	constructor(
+		private readonly _menu: MenuId,
+		private readonly _id: string,
+		private readonly _title: string,
+		private readonly _states: PersistedMenuHideState
+	) {
+		// snapshot at creation time, consumers compare it across menu rebuilds
+		this.isHidden = _states.isHidden(_menu, _id);
+	}
+
+	get isModifiedFromDefault(): boolean {
+		return this._states.isModifiedFromDefault(this._menu, this._id);
+	}
+
+	get hide(): IAction {
+		return this._hide ??= toAction({
+			id: `hide/${this._menu.id}/${this._id}`,
+			label: localize('hide.label', 'Hide \'{0}\'', this._title),
+			run: () => this._states.updateHidden(this._menu, this._id, true)
+		});
+	}
+
+	get toggle(): IAction {
+		return this._toggle ??= toAction({
+			id: `toggle/${this._menu.id}/${this._id}`,
+			label: this._title,
+			checked: !this.isHidden,
+			run: () => this._states.updateHidden(this._menu, this._id, !this._states.isHidden(this._menu, this._id))
+		});
+	}
+}
+
+function createMenuHide(menu: MenuId, command: ICommandAction | ISubmenuItem, states: PersistedMenuHideState): IMenuItemHide {
 	const id = isISubmenuItem(command) ? command.submenu.id : command.id;
 	const title = typeof command.title === 'string' ? command.title : command.title.value;
-	// snapshot at creation time, consumers compare it across menu rebuilds
-	const isHidden = states.isHidden(menu, id);
-
-	// the actions are only needed for context menus, create them on first access
-	let hide: IAction | undefined;
-	let toggle: IAction | undefined;
-
-	return {
-		get hide() {
-			hide ??= toAction({
-				id: `hide/${menu.id}/${id}`,
-				label: localize('hide.label', 'Hide \'{0}\'', title),
-				run() { states.updateHidden(menu, id, true); }
-			});
-			return hide;
-		},
-		get toggle() {
-			toggle ??= toAction({
-				id: `toggle/${menu.id}/${id}`,
-				label: title,
-				checked: !isHidden,
-				run() { states.updateHidden(menu, id, !states.isHidden(menu, id)); }
-			});
-			return toggle;
-		},
-		isHidden,
-		get isModifiedFromDefault() { return states.isModifiedFromDefault(menu, id); },
-	};
+	return new MenuItemHide(menu, id, title, states);
 }
 
 export function createConfigureKeybindingAction(commandService: ICommandService, keybindingService: IKeybindingService, commandId: string, when: ContextKeyExpression | undefined = undefined, enabled = true): IAction {
