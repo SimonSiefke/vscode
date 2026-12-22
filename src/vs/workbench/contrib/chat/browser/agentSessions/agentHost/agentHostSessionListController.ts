@@ -6,6 +6,7 @@
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Event } from '../../../../../../base/common/event.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
+import { isEqual } from '../../../../../../base/common/resources.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { generateUuid } from '../../../../../../base/common/uuid.js';
 import { Schemas } from '../../../../../../base/common/network.js';
@@ -250,12 +251,26 @@ export class AgentHostSessionListController extends Disposable implements IChatS
 		}
 
 		const session = this._resolveSession(resource);
-		await this._sessionListStore.disposeSession(session);
+		let removed = false;
+		const listener = this._sessionListStore.onDidChangeSessions(delta => {
+			removed ||= !!delta.removed?.some(removal => removal.provider === this._provider && isEqual(removal.session, session));
+		});
+		try {
+			await this._sessionListStore.disposeSession(session);
+		} finally {
+			listener.dispose();
+		}
+
+		// A session listed again after its removal replaces the deleted one, so its entry and routing stay.
+		if (removed && this._sessionListStore.getSession(this._provider, session)) {
+			return;
+		}
 
 		// `root/sessionRemoved` only fires for sessions the backend had previously announced, so remove the session from
-		// the store directly (this also clears any local pending marker). If the notification does fire as well, the
-		// second call is a no-op.
+		// the store directly (this also clears any local pending marker) and release its routing. If the notification
+		// does fire as well, the second calls are no-ops.
 		this._sessionListStore.removeSession(this._provider, session);
+		this._connectionsService.unregisterSessionResource(session, this._connectionAuthority);
 	}
 
 	setChatSessionItemArchived(resource: URI, archived: boolean): void {

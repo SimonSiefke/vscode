@@ -8749,6 +8749,86 @@ suite('AgentHostChatContribution', () => {
 			assert.deepStrictEqual(listController.items.map(item => item.label), ['Tail matches workspace', 'Local session']);
 		});
 
+		test('deleteChatSessionItem releases a first opaque fragment identity after a refresh during deletion', async () => {
+			const { listController, agentHostService, instantiationService } = createContribution(disposables);
+			const backend = URI.parse('host-session://owner/opaque/session?revision=one#backend-fragment');
+			agentHostService.addSession({ session: backend, provider: 'copilot', startTime: 0, modifiedTime: 0, summary: 'Opaque' });
+			await listController.refresh(CancellationToken.None);
+			const resource = listController.items[0].resource;
+			const confirmation = new DeferredPromise<void>();
+			agentHostService.disposeSession = async () => confirmation.p;
+
+			const deletion = listController.deleteChatSessionItem(resource, CancellationToken.None);
+			await listController.refresh(CancellationToken.None);
+			await confirmation.complete();
+			await deletion;
+			await Promise.resolve();
+
+			assert.deepStrictEqual({
+				remaining: listController.items.length,
+				routing: instantiationService.get(IAgentHostConnectionsService).findSessionResource(backend, 'local'),
+			}, { remaining: 0, routing: undefined });
+		});
+
+		test('deleteChatSessionItem releases routing after workspace filtering removes the pending row', async () => {
+			const { instantiationService, agentHostService } = createTestServices(disposables);
+			let folder = URI.file('/workspace/first');
+			const onDidChangeWorkspaceFolders = disposables.add(new Emitter<{ readonly added: never[]; readonly removed: never[]; readonly changed: never[] }>());
+			instantiationService.stub(IWorkspaceContextService, {
+				getWorkbenchState: () => WorkbenchState.FOLDER,
+				getWorkspace: () => testIWorkspace({ id: 'workspace', folders: [{ uri: folder, name: 'root', index: 0, toResource: () => folder }] }),
+				getWorkspaceFolder: () => null,
+				onDidChangeWorkspaceFolders: onDidChangeWorkspaceFolders.event,
+				onDidChangeWorkbenchState: Event.None,
+				onDidChangeWorkbenchScope: Event.None,
+				onDidChangeWorkbenchMode: Event.None,
+				getWorkbenchMode: () => WorkbenchMode.Editor,
+				getWorkbenchScope: () => folder,
+			});
+			const backend = AgentSession.uri('copilot', 'filtered-pending-delete');
+			agentHostService.addSession({ session: backend, startTime: 0, modifiedTime: 0, workingDirectories: [folder] });
+			const controller = createSessionListController(disposables, instantiationService, agentHostService);
+			await controller.refresh(CancellationToken.None);
+			const resource = controller.items[0].resource;
+			const confirmation = new DeferredPromise<void>();
+			agentHostService.disposeSession = async () => confirmation.p;
+
+			const deletion = controller.deleteChatSessionItem(resource, CancellationToken.None);
+			folder = URI.file('/workspace/second');
+			onDidChangeWorkspaceFolders.fire({ added: [], removed: [], changed: [] });
+			await timeout(0);
+			assert.strictEqual(controller.items.length, 0);
+			await confirmation.complete();
+			await deletion;
+			await Promise.resolve();
+
+			assert.strictEqual(instantiationService.get(IAgentHostConnectionsService).findSessionResource(backend, 'local'), undefined);
+		});
+
+		test('deleteChatSessionItem completes cleanup after a duplicate announcement without removal', async () => {
+			const { listController, agentHostService, instantiationService } = createContribution(disposables);
+			const backend = AgentSession.uri('copilot', 'duplicate-added-during-delete');
+			agentHostService.addSession({ session: backend, startTime: 0, modifiedTime: 0, summary: 'Original' });
+			await listController.refresh(CancellationToken.None);
+			const resource = listController.items[0].resource;
+			agentHostService.disposeSession = async session => {
+				agentHostService.fireNotification({
+					type: 'root/sessionAdded', channel: ROOT_STATE_URI, summary: {
+						resource: session.toString(), provider: 'copilot', title: 'Updated original', status: SessionStatus.Idle,
+						createdAt: new Date(0).toISOString(), modifiedAt: new Date(0).toISOString(),
+					}
+				});
+			};
+
+			await listController.deleteChatSessionItem(resource, CancellationToken.None);
+			await Promise.resolve();
+
+			assert.deepStrictEqual({
+				items: listController.items,
+				routing: instantiationService.get(IAgentHostConnectionsService).findSessionResource(backend, 'local'),
+			}, { items: [], routing: undefined });
+		});
+
 		test('deleteChatSessionItem disposes the corresponding backend session and removes it from the cached items', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 			const { listController, agentHostService } = createContribution(disposables);
 
@@ -8769,6 +8849,63 @@ suite('AgentHostChatContribution', () => {
 			assert.strictEqual(listController.items.length, 0);
 			assert.deepStrictEqual(removalEvents.map(r => r.toString()), [itemResource.toString()]);
 		}));
+
+		test('deleteChatSessionItem emits one removal when the backend announces deletion during the command', async () => {
+			const { listController, agentHostService, instantiationService } = createContribution(disposables);
+			const backend = AgentSession.uri('copilot', 'announced-delete');
+			agentHostService.addSession({ session: backend, startTime: 0, modifiedTime: 0 });
+			await listController.refresh(CancellationToken.None);
+			const resource = listController.items[0].resource;
+			const removed: string[] = [];
+			disposables.add(listController.onDidChangeChatSessionItems(delta => removed.push(...(delta.removed ?? []).map(item => item.toString()))));
+			agentHostService.disposeSession = async session => {
+				agentHostService.fireNotification({ type: 'root/sessionRemoved', channel: ROOT_STATE_URI, session: session.toString() });
+			};
+			await listController.deleteChatSessionItem(resource, CancellationToken.None);
+			await Promise.resolve();
+			assert.deepStrictEqual({
+				removed, remaining: listController.items.length,
+				routing: instantiationService.get(IAgentHostConnectionsService).findSessionResource(backend, 'local'),
+			}, { removed: [resource.toString()], remaining: 0, routing: undefined });
+		});
+
+		test('deleteChatSessionItem preserves a replacement announced before deletion completes', async () => {
+			const { listController, agentHostService, instantiationService } = createContribution(disposables);
+			const backend = AgentSession.uri('copilot', 'replaced-during-delete');
+			agentHostService.addSession({ session: backend, startTime: 0, modifiedTime: 0, summary: 'Original' });
+			await listController.refresh(CancellationToken.None);
+			const resource = listController.items[0].resource;
+			agentHostService.disposeSession = async session => {
+				agentHostService.fireNotification({ type: 'root/sessionRemoved', channel: ROOT_STATE_URI, session: session.toString() });
+				agentHostService.fireNotification({
+					type: 'root/sessionAdded', channel: ROOT_STATE_URI, summary: {
+						resource: session.toString(), provider: 'copilot', title: 'Replacement', status: SessionStatus.Idle,
+						createdAt: new Date(0).toISOString(), modifiedAt: new Date(0).toISOString(),
+					}
+				});
+			};
+			await listController.deleteChatSessionItem(resource, CancellationToken.None);
+			await Promise.resolve();
+			assert.deepStrictEqual({
+				labels: listController.items.map(item => item.label),
+				routing: instantiationService.get(IAgentHostConnectionsService).findSessionResource(backend, 'local')?.toString(),
+			}, { labels: ['Replacement'], routing: resource.toString() });
+		});
+
+		test('deleteChatSessionItem preserves routing when backend deletion fails', async () => {
+			const { listController, agentHostService, instantiationService } = createContribution(disposables);
+			const backend = AgentSession.uri('copilot', 'failed-delete');
+			agentHostService.addSession({ session: backend, startTime: 0, modifiedTime: 0 });
+			await listController.refresh(CancellationToken.None);
+			const resource = listController.items[0].resource;
+			agentHostService.disposeSession = async () => { throw new Error('Deletion rejected'); };
+			await assert.rejects(listController.deleteChatSessionItem(resource, CancellationToken.None), /Deletion rejected/);
+			await Promise.resolve();
+			assert.deepStrictEqual({
+				items: listController.items.map(item => item.resource.toString()),
+				routing: instantiationService.get(IAgentHostConnectionsService).findSessionResource(backend, 'local')?.toString(),
+			}, { items: [resource.toString()], routing: resource.toString() });
+		});
 
 		test('deleteChatSessionItem disposes only the selected peer chat', async () => {
 			const { listController, agentHostService } = createContribution(disposables);
