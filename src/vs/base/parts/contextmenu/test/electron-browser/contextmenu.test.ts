@@ -4,40 +4,42 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import sinon from 'sinon';
+import { Emitter, Event } from '../../../../common/event.js';
+import { mock, upcastPartial } from '../../../../test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../test/common/utils.js';
-import { CONTEXT_MENU_CLOSE_CHANNEL } from '../../common/contextmenu.js';
+import { IpcRenderer, IpcRendererEvent } from '../../../sandbox/electron-browser/electronTypes.js';
+import { getContextMenuCloseChannel } from '../../common/contextmenu.js';
 import { popup } from '../../electron-browser/contextmenu.js';
-import { ipcRenderer } from '../../../sandbox/electron-browser/globals.js';
 
 suite('Native context menu popup', () => {
-	ensureNoDisposablesAreLeakedInTestSuite();
-	teardown(() => sinon.restore());
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	test('calls onHide once when dismissed without selecting an item', () => {
-		type IpcEvent = Parameters<Parameters<typeof ipcRenderer.once>[1]>[0];
-		let clickHandler: ((event: IpcEvent, ...args: unknown[]) => void) | undefined;
-		let closeHandler: ((event: IpcEvent, ...args: unknown[]) => void) | undefined;
-		const once = sinon.stub(ipcRenderer, 'once').callsFake((_channel, listener) => {
-			clickHandler = listener;
-			return ipcRenderer;
+	test('closing an earlier popup does not consume the cancellation of a later popup', () => {
+		const messages = store.add(new Emitter<{ channel: string; itemId?: number }>());
+		const close: (() => void)[] = [];
+		const ipc = new class extends mock<IpcRenderer>() {
+			override once(channel: string, listener: (event: IpcRendererEvent, ...args: unknown[]) => void) {
+				const message = Event.once(Event.filter(messages.event, e => e.channel === channel));
+				store.add(message(e => listener(upcastPartial<IpcRendererEvent>({}), e.itemId)));
+				return this;
+			}
+
+			override send(_channel: string, id: number, _items: unknown, onClickChannel: string) {
+				close.push(() => {
+					messages.fire({ channel: onClickChannel, itemId: -1 });
+					messages.fire({ channel: getContextMenuCloseChannel(id) });
+				});
+			}
+		}();
+		const hidden: string[] = [];
+		popup([{ label: 'First' }], undefined, () => hidden.push('first'), ipc);
+		popup([{ label: 'Second' }], undefined, () => hidden.push('second'), ipc);
+
+		close[0]();
+		const afterFirst = [...hidden];
+		close[1]();
+		assert.deepStrictEqual({ afterFirst, hidden, listening: messages.hasListeners() }, {
+			afterFirst: ['first'], hidden: ['first', 'second'], listening: false
 		});
-		const on = sinon.stub(ipcRenderer, 'on').callsFake((_channel, listener) => {
-			closeHandler = listener;
-			return ipcRenderer;
-		});
-		const removeListener = sinon.stub(ipcRenderer, 'removeListener').returns(ipcRenderer);
-		sinon.stub(ipcRenderer, 'send');
-		const onHide = sinon.spy();
-
-		popup([{ label: 'Action' }], undefined, onHide);
-		assert.ok(clickHandler);
-		assert.ok(closeHandler);
-		clickHandler({} as IpcEvent, -1);
-
-		assert.strictEqual(onHide.callCount, 1);
-		assert.ok(removeListener.calledWith(CONTEXT_MENU_CLOSE_CHANNEL, closeHandler));
-		assert.strictEqual(once.callCount, 1);
-		assert.strictEqual(on.callCount, 1);
 	});
 });
