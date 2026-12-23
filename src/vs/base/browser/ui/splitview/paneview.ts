@@ -13,7 +13,7 @@ import { IBoundarySashes, Orientation } from '../sash/sash.js';
 import { Color, RGBA } from '../../../common/color.js';
 import { Emitter, Event } from '../../../common/event.js';
 import { KeyCode } from '../../../common/keyCodes.js';
-import { Disposable, DisposableStore, IDisposable } from '../../../common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, MutableDisposable } from '../../../common/lifecycle.js';
 import { ScrollEvent } from '../../../common/scrollable.js';
 import './paneview.css';
 import { localize } from '../../../../nls.js';
@@ -505,6 +505,7 @@ export class PaneView extends Disposable {
 	private orthogonalSize: number = 0;
 	private size: number = 0;
 	private splitview: SplitView;
+	private readonly splitviewDisposable = this._register(new MutableDisposable<SplitView>());
 	private animationTimer: number | undefined = undefined;
 	private paneToReveal: Pane | undefined = undefined;
 
@@ -523,7 +524,7 @@ export class PaneView extends Disposable {
 		this.dnd = options.dnd;
 		this.orientation = options.orientation ?? Orientation.VERTICAL;
 		this.element = append(container, $('.monaco-pane-view'));
-		this.splitview = this._register(new SplitView(this.element, { orientation: this.orientation }));
+		this.splitview = this.splitviewDisposable.value = new SplitView(this.element, { orientation: this.orientation });
 		this.onDidSashReset = this.splitview.onDidSashReset;
 		this.onDidSashChange = this.splitview.onDidSashChange;
 		this.onDidScroll = this.splitview.onDidScroll;
@@ -642,10 +643,10 @@ export class PaneView extends Disposable {
 		this.orientation = this.orientation === Orientation.VERTICAL ? Orientation.HORIZONTAL : Orientation.VERTICAL;
 		const paneSizes = this.paneItems.map(pane => this.getPaneSize(pane.pane));
 
-		this.splitview.dispose();
+		this.splitviewDisposable.clear();
 		clearNode(this.element);
 
-		this.splitview = this._register(new SplitView(this.element, { orientation: this.orientation }));
+		this.splitview = this.splitviewDisposable.value = new SplitView(this.element, { orientation: this.orientation });
 		this.updateSplitviewOrthogonalSashes(this.boundarySashes);
 
 		const newOrthogonalSize = this.orientation === Orientation.VERTICAL ? width : height;
