@@ -132,6 +132,15 @@ suite('Buffer Content Tracker', () => {
 		expected[1025] = `${prompt}insertion`;
 		assert.deepStrictEqual(bufferTracker.lines[1025], `${prompt}insertion`);
 	});
+	test('should keep a single marker across updates', async () => {
+		await writeP(xterm.raw, prompt);
+		const markerCounts: number[] = [];
+		for (let i = 0; i < 3; i++) {
+			bufferTracker.update();
+			markerCounts.push(xterm.raw.markers.length);
+		}
+		assert.deepStrictEqual(markerCounts, [1, 1, 1]);
+	});
 	test('should cap the size of the cached lines, removing old lines in favor of new lines', async () => {
 		const content = `${prompt}\r\n`.repeat(1036).trimEnd();
 		await writeP(xterm.raw, content);

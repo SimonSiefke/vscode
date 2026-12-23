@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { ITerminalLogService, TerminalSettingId } from '../../../../../platform/terminal/common/terminal.js';
 import { IXtermTerminal } from '../../../terminal/browser/terminal.js';
@@ -13,7 +13,7 @@ export class BufferContentTracker extends Disposable {
 	/**
 	 * Marks the last part of the buffer that was cached
 	 */
-	private _lastCachedMarker: IMarker | undefined;
+	private readonly _lastCachedMarker = this._register(new MutableDisposable<IMarker>());
 	/**
 	 * The number of wrapped lines in the viewport when the last cached marker was set
 	 */
@@ -34,26 +34,26 @@ export class BufferContentTracker extends Disposable {
 
 	reset(): void {
 		this._lines = [];
-		this._lastCachedMarker = undefined;
+		this._lastCachedMarker.clear();
 		this.update();
 	}
 
 	update(): void {
-		if (this._lastCachedMarker?.isDisposed) {
+		if (this._lastCachedMarker.value?.isDisposed) {
 			// the terminal was cleared, reset the cache
 			this._lines = [];
-			this._lastCachedMarker = undefined;
+			this._lastCachedMarker.clear();
 		}
 		this._removeViewportContent();
 		this._updateCachedContent();
 		this._updateViewportContent();
-		this._lastCachedMarker = this._register(this._xterm.raw.registerMarker());
+		this._lastCachedMarker.value = this._xterm.raw.registerMarker();
 		this._logService.debug('Buffer content tracker: set ', this._lines.length, ' lines');
 	}
 
 	private _updateCachedContent(): void {
 		const buffer = this._xterm.raw.buffer.active;
-		const start = this._lastCachedMarker?.line ? this._lastCachedMarker.line - this._xterm.raw.rows + 1 : 0;
+		const start = this._lastCachedMarker.value?.line ? this._lastCachedMarker.value.line - this._xterm.raw.rows + 1 : 0;
 		const end = buffer.baseY;
 		if (start < 0 || start > end) {
 			// in the viewport, no need to cache
