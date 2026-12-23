@@ -575,10 +575,14 @@ export class DiffEditorWidget extends DelegatingEditor implements IDiffEditor {
 	override getModel(): IDiffEditorModel | null { return this._diffModel.get()?.model ?? null; }
 
 	override setModel(model: IDiffEditorModel | null | IDiffEditorViewModel): void {
-		const vm = !model ? null
-			: ('model' in model) ? RefCounted.create(model).createNewRef(this)
-				: RefCounted.create(this.createViewModel(model), this);
+		if (!model || 'model' in model) {
+			this.setDiffModel(model ? RefCounted.create(model).createNewRef(this) : null);
+			return;
+		}
+		const vm = RefCounted.create(this.createViewModel(model), this);
 		this.setDiffModel(vm);
+		// `setDiffModel` created its own reference
+		vm.dispose();
 	}
 
 	setDiffModel(viewModel: RefCounted<IDiffEditorViewModel> | null, tx?: ITransaction): void {

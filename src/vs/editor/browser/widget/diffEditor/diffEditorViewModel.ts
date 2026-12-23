@@ -86,6 +86,15 @@ export class DiffEditorViewModel extends Disposable implements IDiffEditorViewMo
 		super();
 
 		this._register(toDisposable(() => this._cancellationTokenSource.cancel()));
+		this._register(toDisposable(() => {
+			const unchangedRegions = this._unchangedRegions.get();
+			if (unchangedRegions && !model.original.isDisposed()) {
+				model.original.deltaDecorations(unchangedRegions.originalDecorationIds, []);
+			}
+			if (unchangedRegions && !model.modified.isDisposed()) {
+				model.modified.deltaDecorations(unchangedRegions.modifiedDecorationIds, []);
+			}
+		}));
 
 		const contentChangedSignal = observableSignal('contentChangedSignal');
 		const debouncer = this._register(new RunOnceScheduler(() => contentChangedSignal.trigger(undefined), 200));
