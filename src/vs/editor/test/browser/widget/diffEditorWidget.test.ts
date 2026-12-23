@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { Dimension } from '../../../../base/browser/dom.js';
+import { timeout } from '../../../../base/common/async.js';
 import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { mock } from '../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
@@ -87,6 +88,41 @@ suite('DiffEditorWidget2', () => {
 			}
 		});
 	}
+
+	test('disposes the view model it created when the model changes', async () => {
+		const services = new ServiceCollection();
+		services.set(IAccessibilitySignalService, new class extends mock<IAccessibilitySignalService>() { }());
+		services.set(IEditorProgressService, new class extends mock<IEditorProgressService>() {
+			override show() { return emptyProgressRunner; }
+		}());
+		services.set(IDiffProviderFactoryService, new TestDiffProviderFactoryService());
+		const instantiationService = createCodeEditorServices(disposables, services);
+		const lines = Array.from({ length: 40 }, (_, i) => `const value${i} = ${i};`);
+		const original = disposables.add(instantiateTextModel(instantiationService, lines.join('\n')));
+		lines[20] = 'const value20 = 100;';
+		const modified = disposables.add(instantiateTextModel(instantiationService, lines.join('\n')));
+		const widget = disposables.add(instantiationService.createInstance(DiffEditorWidget, document.createElement('div'), {
+			renderGutterMenu: false,
+		}, {
+			originalEditor: { contributions: [] },
+			modifiedEditor: { contributions: [] },
+		}));
+		const countUnchangedDecorations = () => [original, modified].map(model =>
+			model.getAllDecorations().filter(decoration => decoration.options.description === 'unchanged').length);
+
+		const counts: number[][] = [];
+		for (let i = 0; i < 3; i++) {
+			widget.setModel({ original, modified });
+			await widget.waitForDiff();
+			await timeout(0);
+			counts.push(countUnchangedDecorations());
+		}
+		widget.setModel(null);
+		await timeout(0);
+		counts.push(countUnchangedDecorations());
+
+		assert.deepStrictEqual(counts, [[2, 2], [2, 2], [2, 2], [0, 0]]);
+	});
 
 	suite('width based layout', () => {
 		test('commits temporary inline when smoothly enlarging from automatic inline', () => {
