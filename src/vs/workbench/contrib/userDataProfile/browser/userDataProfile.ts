@@ -104,7 +104,9 @@ export class UserDataProfilesWorkbenchContribution extends Disposable implements
 	}
 
 	private async openProfilesEditor(): Promise<IUserDataProfilesEditor | undefined> {
-		const editor = await this.editorService.openEditor(new UserDataProfilesEditorInput(this.instantiationService));
+		// Reuse the input of an open editor, otherwise the editor ignores the new input and nothing disposes it
+		const input = this.editorService.editors.find(editor => editor instanceof UserDataProfilesEditorInput) ?? new UserDataProfilesEditorInput(this.instantiationService);
+		const editor = await this.editorService.openEditor(input);
 		return editor as IUserDataProfilesEditor;
 	}
 
@@ -357,6 +359,7 @@ export class UserDataProfilesWorkbenchContribution extends Disposable implements
 	}
 
 	private registerManageProfilesAction(): IDisposable {
+		const that = this;
 		const disposables = new DisposableStore();
 		disposables.add(registerAction2(class ManageProfilesAction extends Action2 {
 			constructor() {
@@ -387,10 +390,8 @@ export class UserDataProfilesWorkbenchContribution extends Disposable implements
 					]
 				});
 			}
-			run(accessor: ServicesAccessor) {
-				const editorService = accessor.get(IEditorService);
-				const instantiationService = accessor.get(IInstantiationService);
-				return editorService.openEditor(new UserDataProfilesEditorInput(instantiationService));
+			run() {
+				return that.openProfilesEditor();
 			}
 		}));
 		disposables.add(MenuRegistry.appendMenuItem(MenuId.CommandPalette, {
