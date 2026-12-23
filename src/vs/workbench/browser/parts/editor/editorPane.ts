@@ -353,6 +353,10 @@ export class EditorMemento<T> extends Disposable implements IEditorMemento<T> {
 	}
 
 	clearEditorStateOnDispose(resource: URI, editor: EditorInput): void {
+		if (editor.isDisposed()) {
+			return; // state is saved after the editor was closed, there will be no more dispose event
+		}
+
 		if (!this.editorDisposables) {
 			this.editorDisposables = new Map<EditorInput, IDisposable>();
 		}
