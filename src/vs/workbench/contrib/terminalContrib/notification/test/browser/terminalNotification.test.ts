@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { strictEqual } from 'assert';
+import { deepStrictEqual, strictEqual } from 'assert';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { NotificationPriority, Severity, type INotification, type INotificationActions, type INotificationHandle, type INotificationProgress, type NotificationMessage } from '../../../../../../platform/notification/common/notification.js';
@@ -19,6 +19,7 @@ class TestNotificationProgress implements INotificationProgress {
 class TestNotificationHandle implements INotificationHandle {
 	private readonly _onDidClose = new Emitter<void>();
 	readonly onDidClose = this._onDidClose.event;
+	get hasCloseListeners(): boolean { return this._onDidClose.hasListeners(); }
 	readonly onDidChangeVisibility = Event.None;
 	readonly progress = new TestNotificationProgress();
 	closed = false;
@@ -258,6 +259,14 @@ suite('Terminal OSC 99 notifications', () => {
 
 		handler.handleSequence('i=closeme:p=close;');
 		strictEqual(host.notifications[0].closed, true);
+	});
+
+	test('removes the close listener when a notification closes', () => {
+		handler.handleSequence('i=done:p=title;Done');
+		const [handle] = host.notifications;
+		const listenedWhileOpen = handle.hasCloseListeners;
+		handle.close();
+		deepStrictEqual({ listenedWhileOpen, listensAfterClose: handle.hasCloseListeners }, { listenedWhileOpen: true, listensAfterClose: false });
 	});
 
 	test('maps urgency to severity and priority', () => {
