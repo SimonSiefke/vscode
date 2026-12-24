@@ -19,7 +19,6 @@ class TestNotificationProgress implements INotificationProgress {
 class TestNotificationHandle implements INotificationHandle {
 	private readonly _onDidClose = new Emitter<void>();
 	readonly onDidClose = this._onDidClose.event;
-	get hasCloseListeners(): boolean { return this._onDidClose.hasListeners(); }
 	readonly onDidChangeVisibility = Event.None;
 	readonly progress = new TestNotificationProgress();
 	closed = false;
@@ -261,12 +260,18 @@ suite('Terminal OSC 99 notifications', () => {
 		strictEqual(host.notifications[0].closed, true);
 	});
 
-	test('removes the close listener when a notification closes', () => {
+	test('releases the resources of updated and closed notifications', () => {
+		// eslint-disable-next-line local/code-no-bracket-notation-for-identifiers -- Inspect handler-owned registrations without exposing test-only API.
+		const registrations = handler['_store']['_toDispose'];
+		const sizes = [registrations.size];
 		handler.handleSequence('i=done:p=title;Done');
-		const [handle] = host.notifications;
-		const listenedWhileOpen = handle.hasCloseListeners;
-		handle.close();
-		deepStrictEqual({ listenedWhileOpen, listensAfterClose: handle.hasCloseListeners }, { listenedWhileOpen: true, listensAfterClose: false });
+		sizes.push(registrations.size);
+		handler.handleSequence('i=done:p=title;Updated');
+		sizes.push(registrations.size);
+		host.notifications[0].close();
+		sizes.push(registrations.size);
+		// An open notification owns its actions and its close listener.
+		deepStrictEqual({ notifications: host.notifications.length, sizes }, { notifications: 1, sizes: [0, 2, 2, 0] });
 	});
 
 	test('maps urgency to severity and priority', () => {
