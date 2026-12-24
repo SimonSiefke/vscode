@@ -767,5 +767,12 @@ suite('SuggestController', function () {
 		resolved.complete();
 		await timeout(0);
 		assert.strictEqual(disposeCount, 1);
+
+		// the finished insertion does not keep the completions of later sessions
+		const suggestedAgain = Event.toPromise(controller.model.onDidSuggest);
+		controller.triggerSuggest();
+		await suggestedAgain;
+		editor.setSelection(new Selection(1, 1, 1, 1));
+		assert.strictEqual(disposeCount, 2);
 	});
 });

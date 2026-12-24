@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import * as sinon from 'sinon';
+import { DeferredPromise, timeout } from '../../../../base/common/async.js';
 import { VSDataTransfer } from '../../../../base/common/dataTransfer.js';
 import { TestInstantiationService } from '../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { setUnexpectedErrorHandler, errorHandler } from '../../../../base/common/errors.js';
@@ -1280,6 +1281,31 @@ suite('ExtHostLanguageFeatures', function () {
 				model.disposable.dispose();
 			});
 		});
+	});
+
+	test('Suggest, releases the completions while an item is being resolved', async () => {
+		const resolving = new DeferredPromise<void>();
+		const resolved = new DeferredPromise<void>();
+		disposables.add(extHost.registerCompletionItemProvider(defaultExtension, defaultSelector, new class implements vscode.CompletionItemProvider {
+			provideCompletionItems(): vscode.CompletionItem[] {
+				return [new types.CompletionItem('hello')];
+			}
+			async resolveCompletionItem(item: vscode.CompletionItem): Promise<vscode.CompletionItem> {
+				resolving.complete();
+				await resolved.p;
+				return item;
+			}
+		}, []));
+		await rpcProtocol.sync();
+		const { items: [item], disposable } = await provideSuggestionItems(languageFeaturesService.completionProvider, model, new EditorPosition(1, 1));
+
+		const result = item.provider.resolveCompletionItem!(item.completion, CancellationToken.None);
+		await resolving.p;
+		disposable.dispose();
+		await timeout(0); // the release reaches the extension host
+		resolved.complete();
+
+		assert.strictEqual(await result, item.completion);
 	});
 
 	// --- format
