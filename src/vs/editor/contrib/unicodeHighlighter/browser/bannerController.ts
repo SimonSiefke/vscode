@@ -8,7 +8,7 @@ import { $, append, clearNode } from '../../../../base/browser/dom.js';
 import { ActionBar } from '../../../../base/browser/ui/actionbar/actionbar.js';
 import { Action } from '../../../../base/common/actions.js';
 import { MarkdownString } from '../../../../base/common/htmlContent.js';
-import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { IMarkdownRendererService } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { ICodeEditor } from '../../../browser/editorBrowser.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
@@ -55,6 +55,8 @@ class Banner extends Disposable {
 
 	private actionBar: ActionBar | undefined;
 
+	private readonly itemDisposables = this._register(new DisposableStore());
+
 	constructor(
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 		@IMarkdownRendererService private readonly markdownRendererService: IMarkdownRendererService,
@@ -87,12 +89,13 @@ class Banner extends Disposable {
 	}
 
 	public clear() {
+		this.itemDisposables.clear();
 		clearNode(this.element);
 	}
 
 	public show(item: IBannerItem) {
 		// Clear previous item
-		clearNode(this.element);
+		this.clear();
 
 		// Banner aria label
 		const ariaLabel = this.getAriaLabel(item);
@@ -117,14 +120,14 @@ class Banner extends Disposable {
 		this.messageActionsContainer = append(this.element, $('div.message-actions-container'));
 		if (item.actions) {
 			for (const action of item.actions) {
-				this._register(this.instantiationService.createInstance(Link, this.messageActionsContainer, { ...action, tabIndex: -1 }, {}));
+				this.itemDisposables.add(this.instantiationService.createInstance(Link, this.messageActionsContainer, { ...action, tabIndex: -1 }, {}));
 			}
 		}
 
 		// Action
 		const actionBarContainer = append(this.element, $('div.action-container'));
-		this.actionBar = this._register(new ActionBar(actionBarContainer));
-		this.actionBar.push(this._register(
+		this.actionBar = this.itemDisposables.add(new ActionBar(actionBarContainer));
+		this.actionBar.push(this.itemDisposables.add(
 			new Action(
 				'banner.close',
 				localize('closeBanner', "Close Banner"),
