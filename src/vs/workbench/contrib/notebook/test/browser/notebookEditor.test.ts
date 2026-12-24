@@ -6,6 +6,7 @@
 import assert from 'assert';
 import * as sinon from 'sinon';
 import * as DOM from '../../../../../base/browser/dom.js';
+import { toAction } from '../../../../../base/common/actions.js';
 import { Event } from '../../../../../base/common/event.js';
 import { mock } from '../../../../../base/test/common/mock.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
@@ -22,6 +23,7 @@ import { IEditorGroupsService } from '../../../../services/editor/common/editorG
 import { IPreferencesService } from '../../../../services/preferences/common/preferences.js';
 import { workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { NotebookEditor } from '../../browser/notebookEditor.js';
+import { SELECT_KERNEL_ID } from '../../browser/controller/coreActions.js';
 import { getDefaultNotebookCreationOptions, NotebookEditorWidget } from '../../browser/notebookEditorWidget.js';
 import { INotebookEditorService } from '../../browser/services/notebookEditorService.js';
 import { INotebookService } from '../../common/notebookService.js';
@@ -35,7 +37,7 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { ISizeService } from '../../../../../platform/theme/common/sizeService.js';
 import { INotebookExecutionService } from '../../common/notebookExecutionService.js';
 import { INotebookExecutionStateService } from '../../common/notebookExecutionStateService.js';
-import { INotebookKernelService } from '../../common/notebookKernelService.js';
+import { INotebookKernelHistoryService, INotebookKernelService } from '../../common/notebookKernelService.js';
 import { INotebookLoggingService } from '../../common/notebookLoggingService.js';
 import { INotebookRendererMessagingService } from '../../common/notebookRendererMessagingService.js';
 
@@ -221,6 +223,40 @@ suite('NotebookEditor focus', () => {
 		focusStates.push(pane.hasFocus());
 
 		assert.deepStrictEqual(focusStates, [false, true, true, false]);
+	});
+});
+
+suite('NotebookEditor kernel picker', () => {
+	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
+
+	teardown(() => sinon.restore());
+
+	test('leaves the kernel picker item to the toolbar that requested it', () => {
+		const instantiationService = workbenchInstantiationService(undefined, disposables);
+		instantiationService.stub(IEditorProgressService, new class extends mock<IEditorProgressService>() { });
+		instantiationService.stub(INotebookEditorService, new class extends mock<INotebookEditorService>() { });
+		instantiationService.stub(INotebookService, new class extends mock<INotebookService>() { });
+		instantiationService.stub(IExtensionsWorkbenchService, new class extends mock<IExtensionsWorkbenchService>() { });
+		instantiationService.stub(IPreferencesService, new class extends mock<IPreferencesService>() { });
+		instantiationService.stub(INotebookKernelHistoryService, new class extends mock<INotebookKernelHistoryService>() { });
+		instantiationService.stub(INotebookKernelService, new class extends mock<INotebookKernelService>() {
+			override onDidAddKernel = Event.None;
+			override onDidRemoveKernel = Event.None;
+			override onDidChangeNotebookAffinity = Event.None;
+			override onDidChangeSelectedNotebooks = Event.None;
+			override onDidChangeSourceActions = Event.None;
+			override onDidChangeKernelDetectionTasks = Event.None;
+		});
+		const pane = disposables.add(instantiationService.createInstance(NotebookEditor, instantiationService.get(IEditorGroupsService).activeGroup));
+		const item = pane.getActionViewItem(toAction({ id: SELECT_KERNEL_ID, label: '', run: () => { } }), {});
+		assert.ok(item);
+		const dispose = sinon.spy(item, 'dispose');
+
+		// The toolbar disposes its items on each update. The pane is reused and must not keep them.
+		item.dispose();
+		pane.dispose();
+
+		assert.strictEqual(dispose.callCount, 1);
 	});
 });
 
