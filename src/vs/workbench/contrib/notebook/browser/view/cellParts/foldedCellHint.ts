@@ -21,6 +21,7 @@ export class FoldedCellHint extends CellContentPart {
 
 	private readonly _runButtonListener = this._register(new MutableDisposable());
 	private readonly _cellExecutionListener = this._register(new MutableDisposable());
+	private readonly _expandButtonListener = this._register(new MutableDisposable());
 
 	constructor(
 		private readonly _notebookEditor: INotebookEditor,
@@ -78,13 +79,13 @@ export class FoldedCellHint extends CellContentPart {
 	private getHiddenCellHintButton(element: MarkupCellViewModel): HTMLElement {
 		const expandIcon = DOM.$('span.cell-expand-part-button');
 		expandIcon.classList.add(...ThemeIcon.asClassNameArray(Codicon.more));
-		this._register(DOM.addDisposableListener(expandIcon, DOM.EventType.CLICK, () => {
+		this._expandButtonListener.value = DOM.addDisposableListener(expandIcon, DOM.EventType.CLICK, () => {
 			const controller = this._notebookEditor.getContribution<FoldingController>(FoldingController.id);
 			const idx = this._notebookEditor.getCellIndex(element);
 			if (typeof idx === 'number') {
 				controller.setFoldingStateDown(idx, CellFoldingState.Expanded, 1);
 			}
-		}));
+		});
 
 		return expandIcon;
 	}
