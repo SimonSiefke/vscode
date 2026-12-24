@@ -39,8 +39,8 @@ export class BufferContentTracker extends Disposable {
 	}
 
 	update(): void {
-		if (this._lastCachedMarker.value?.isDisposed) {
-			// the terminal was cleared, reset the cache
+		if (this._lastCachedMarker.value?.isDisposed !== false) {
+			// the terminal was cleared or there is no marker, reset the cache
 			this._lines = [];
 			this._lastCachedMarker.clear();
 		}
