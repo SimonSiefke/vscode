@@ -183,7 +183,8 @@ export class NotebookOutputEditor extends EditorPane implements INotebookDelegat
 		const viewContext = new ViewContext(
 			this._notebookOptions,
 			eventDispatcher,
-			_language => editorOptions
+			_language => editorOptions,
+			false // the notebook can still be open in a notebook editor
 		);
 
 		this._notebookViewModel = this._inputDisposables.add(this.instantiationService.createInstance(NotebookViewModel, notebookTextModel.viewType, notebookTextModel, viewContext, null, { isReadOnly: true }));
