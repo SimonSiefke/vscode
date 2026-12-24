@@ -164,7 +164,12 @@ export class TerminalAccessibleViewContribution extends Disposable implements IT
 		}
 		if (!this._bufferProvider) {
 			this._bufferProvider = this._register(this._instantiationService.createInstance(TerminalAccessibleBufferProvider, this._ctx.instance, this._bufferTracker, () => {
-				return this._register(this._instantiationService.createInstance(TerminalAccessibilityHelpProvider, this._ctx.instance, this._xterm!)).provideContent();
+				const helpProvider = this._instantiationService.createInstance(TerminalAccessibilityHelpProvider, this._ctx.instance, this._xterm!);
+				try {
+					return helpProvider.provideContent();
+				} finally {
+					helpProvider.dispose();
+				}
 			}));
 		}
 		this._accessibleViewService.show(this._bufferProvider);
