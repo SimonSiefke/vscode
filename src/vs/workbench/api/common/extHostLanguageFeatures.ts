@@ -1274,7 +1274,8 @@ class CompletionsAdapter {
 
 		const resolvedItem = await this._provider.resolveCompletionItem(item, token);
 
-		if (!resolvedItem) {
+		if (!resolvedItem || !this._disposables.has(id[0])) {
+			// nothing resolved or the completions were released in the meantime
 			return undefined;
 		}
 
