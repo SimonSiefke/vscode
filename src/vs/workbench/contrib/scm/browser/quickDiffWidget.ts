@@ -149,6 +149,7 @@ class QuickDiffWidget extends PeekViewWidget {
 	private diffEditor!: EmbeddedDiffEditorWidget;
 	private title: string;
 	private menu: IMenu | undefined;
+	private readonly _actionDisposables = this._disposables.add(new DisposableStore());
 	private _index: number = 0;
 	private _providerId: string = '';
 	private change: IChange | undefined;
@@ -322,8 +323,9 @@ class QuickDiffWidget extends PeekViewWidget {
 		const previous = this.instantiationService.createInstance(QuickDiffWidgetEditorAction, this.editor, new ShowPreviousChangeAction(this.editor), ThemeIcon.asClassName(gotoPreviousLocation));
 		const next = this.instantiationService.createInstance(QuickDiffWidgetEditorAction, this.editor, new ShowNextChangeAction(this.editor), ThemeIcon.asClassName(gotoNextLocation));
 
-		this._disposables.add(previous);
-		this._disposables.add(next);
+		this._actionDisposables.clear();
+		this._actionDisposables.add(previous);
+		this._actionDisposables.add(next);
 
 		if (this.menu) {
 			this.menu.dispose();
@@ -333,7 +335,7 @@ class QuickDiffWidget extends PeekViewWidget {
 		this._actionbarWidget.clear();
 		this._actionbarWidget.push(actions.reverse(), { label: false, icon: true });
 		this._actionbarWidget.push([next, previous], { label: false, icon: true });
-		this._actionbarWidget.push(this._disposables.add(new Action('peekview.close', nls.localize('label.close', "Close"), ThemeIcon.asClassName(Codicon.close), true, () => this.dispose())), { label: false, icon: true });
+		this._actionbarWidget.push(this._actionDisposables.add(new Action('peekview.close', nls.localize('label.close', "Close"), ThemeIcon.asClassName(Codicon.close), true, () => this.dispose())), { label: false, icon: true });
 	}
 
 	private updateDropdown(): void {
