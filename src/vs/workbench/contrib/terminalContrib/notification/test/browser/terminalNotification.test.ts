@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { strictEqual } from 'assert';
+import { deepStrictEqual, strictEqual } from 'assert';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { NotificationPriority, Severity, type INotification, type INotificationActions, type INotificationHandle, type INotificationProgress, type NotificationMessage } from '../../../../../../platform/notification/common/notification.js';
@@ -258,6 +258,20 @@ suite('Terminal OSC 99 notifications', () => {
 
 		handler.handleSequence('i=closeme:p=close;');
 		strictEqual(host.notifications[0].closed, true);
+	});
+
+	test('releases the resources of updated and closed notifications', () => {
+		// eslint-disable-next-line local/code-no-bracket-notation-for-identifiers -- Inspect handler-owned registrations without exposing test-only API.
+		const registrations = handler['_store']['_toDispose'];
+		const sizes = [registrations.size];
+		handler.handleSequence('i=done:p=title;Done');
+		sizes.push(registrations.size);
+		handler.handleSequence('i=done:p=title;Updated');
+		sizes.push(registrations.size);
+		host.notifications[0].close();
+		sizes.push(registrations.size);
+		// An open notification owns its actions and its close listener.
+		deepStrictEqual({ notifications: host.notifications.length, sizes }, { notifications: 1, sizes: [0, 2, 2, 0] });
 	});
 
 	test('maps urgency to severity and priority', () => {

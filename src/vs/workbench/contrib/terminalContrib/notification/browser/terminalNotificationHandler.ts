@@ -389,7 +389,7 @@ export class TerminalNotificationHandler extends Disposable {
 				existing.handle.updateMessage(message);
 				existing.handle.updateSeverity(severity);
 				existing.handle.updateActions(actions);
-				existing.actionStore.dispose();
+				this._store.delete(existing.actionStore);
 				existing.actionStore = actionStore;
 				existing.focusOnActivate = state.focusOnActivate;
 				existing.reportOnActivate = state.reportOnActivate;
@@ -422,7 +422,7 @@ export class TerminalNotificationHandler extends Disposable {
 		};
 		activeRef.current = active;
 		active.autoCloseDisposable = this._scheduleOsc99AutoClose(active, state.autoCloseMs);
-		this._register(handle.onDidClose(() => {
+		const closeListener = this._register(handle.onDidClose(() => {
 			if (active.reportOnActivate && active.closeReason === undefined) {
 				if (active.focusOnActivate) {
 					this._host.focusTerminal();
@@ -432,7 +432,8 @@ export class TerminalNotificationHandler extends Disposable {
 			if (active.reportOnClose) {
 				this._sendOsc99CloseReport(active.id);
 			}
-			active.actionStore.dispose();
+			this._store.delete(active.actionStore);
+			this._store.delete(closeListener);
 			active.autoCloseDisposable?.dispose();
 			if (active.id) {
 				this._osc99ActiveNotifications.delete(active.id);
