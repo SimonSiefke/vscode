@@ -105,8 +105,12 @@ export class UserDataProfilesWorkbenchContribution extends Disposable implements
 
 	private async openProfilesEditor(): Promise<IUserDataProfilesEditor | undefined> {
 		// Reuse the input of an open editor, otherwise the editor ignores the new input and nothing disposes it
-		const input = this.editorService.editors.find(editor => editor instanceof UserDataProfilesEditorInput) ?? new UserDataProfilesEditorInput(this.instantiationService);
-		const editor = await this.editorService.openEditor(input);
+		const openInput = this.editorService.editors.find(editor => editor instanceof UserDataProfilesEditorInput);
+		let editor = await this.editorService.openEditor(openInput ?? new UserDataProfilesEditorInput(this.instantiationService));
+		if (!editor && openInput?.isDisposed()) {
+			// Opening in the editor area closes the modal editor, which disposes its input
+			editor = await this.editorService.openEditor(new UserDataProfilesEditorInput(this.instantiationService));
+		}
 		return editor as IUserDataProfilesEditor;
 	}
 
