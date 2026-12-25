@@ -145,9 +145,9 @@ export class GettingStartedPage extends EditorPane {
 	private inProgressScroll = Promise.resolve();
 
 	private readonly dispatchListeners: DisposableStore = new DisposableStore();
-	private readonly stepDisposables: DisposableStore = new DisposableStore();
-	private readonly detailsPageDisposables: DisposableStore = new DisposableStore();
-	private readonly mediaDisposables: DisposableStore = new DisposableStore();
+	private readonly stepDisposables: DisposableStore = this._register(new DisposableStore());
+	private readonly detailsPageDisposables: DisposableStore = this._register(new DisposableStore());
+	private readonly mediaDisposables: DisposableStore = this._register(new DisposableStore());
 
 	// Ensure that the these are initialized before use.
 	// Currently initialized before use in buildCategoriesSlide and scrollToCategory
