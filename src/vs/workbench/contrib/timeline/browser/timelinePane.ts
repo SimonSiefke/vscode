@@ -1089,7 +1089,7 @@ export class TimelinePane extends ViewPane {
 			}
 		}));
 
-		this.tree = this.instantiationService.createInstance(WorkbenchObjectTree<TreeElement, FuzzyScore>, 'TimelinePane',
+		this.tree = this._register(this.instantiationService.createInstance(WorkbenchObjectTree<TreeElement, FuzzyScore>, 'TimelinePane',
 			this.$tree, new TimelineListVirtualDelegate(), [this.treeRenderer], {
 			identityProvider: new TimelineIdentityProvider(),
 			accessibilityProvider: {
@@ -1111,7 +1111,7 @@ export class TimelinePane extends ViewPane {
 			},
 			keyboardNavigationLabelProvider: new TimelineKeyboardNavigationLabelProvider(),
 			overrideStyles: this.getLocationBasedColors().listOverrideStyles,
-		});
+		}));
 
 		TimelineViewFocusedContext.bindTo(this.tree.contextKeyService);
 
