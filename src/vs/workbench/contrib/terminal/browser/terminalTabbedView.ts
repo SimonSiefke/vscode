@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { LayoutPriority, Orientation, Sizing, SplitView } from '../../../../base/browser/ui/splitview/splitview.js';
-import { Disposable, dispose, IDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, dispose, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { Event } from '../../../../base/common/event.js';
 import { isLinux } from '../../../../base/common/platform.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
@@ -165,7 +165,8 @@ export class TerminalTabbedView extends Disposable {
 			}
 		}));
 
-		this._splitView = new SplitView(parentElement, { orientation: Orientation.HORIZONTAL, proportionalLayout: false });
+		this._splitView = this._register(new SplitView(parentElement, { orientation: Orientation.HORIZONTAL, proportionalLayout: false }));
+		this._register(toDisposable(() => this._removeSashListener()));
 		this._setupSplitView(terminalOuterContainer);
 		this._updateChatTerminalsEntry();
 	}
@@ -324,15 +325,17 @@ export class TerminalTabbedView extends Disposable {
 	}
 
 	private _addSashListener() {
-		let interval: IDisposable;
+		// Owned by the sash disposables, because a sash that is disposed while it is dragged fires no end event
+		const interval = new MutableDisposable();
 		this._sashDisposables = [
+			interval,
 			this._splitView.sashes[0].onDidStart(e => {
-				interval = dom.disposableWindowInterval(dom.getWindow(this._splitView.el), () => {
+				interval.value = dom.disposableWindowInterval(dom.getWindow(this._splitView.el), () => {
 					this.rerenderTabs();
 				}, 100);
 			}),
 			this._splitView.sashes[0].onDidEnd(e => {
-				interval.dispose();
+				interval.clear();
 			})
 		];
 	}
