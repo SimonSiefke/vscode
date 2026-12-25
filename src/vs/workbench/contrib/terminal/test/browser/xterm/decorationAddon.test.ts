@@ -6,10 +6,15 @@
 import type { IDecoration, IDecorationOptions, Terminal as RawXtermTerminal } from '@xterm/xterm';
 import { deepStrictEqual, notEqual, strictEqual, throws } from 'assert';
 import { importAMDNodeModule } from '../../../../../../amdX.js';
-import { Action } from '../../../../../../base/common/actions.js';
+import { Action, IAction } from '../../../../../../base/common/actions.js';
+import { timeout } from '../../../../../../base/common/async.js';
+import { Emitter } from '../../../../../../base/common/event.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { IContextMenuDelegate } from '../../../../../../base/browser/contextmenu.js';
+import { IContextMenuService } from '../../../../../../platform/contextview/browser/contextView.js';
+import { IQuickInputHideEvent, IQuickInputService, IQuickPick, IQuickPickItem, QuickInputHideReason } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IHoverService } from '../../../../../../platform/hover/browser/hover.js';
 import { ITerminalCommand, TerminalCapability } from '../../../../../../platform/terminal/common/capabilities/capabilities.js';
 import { CommandDetectionCapability } from '../../../../../../platform/terminal/common/capabilities/commandDetectionCapability.js';
@@ -45,10 +50,26 @@ suite('DecorationAddon', () => {
 	let xterm: RawXtermTerminal;
 	let hoverDisposed: boolean;
 	let removedEventListeners: string[];
+	let contextMenuActions: readonly IAction[];
+	let quickPicks: TestQuickPick[];
+
+	class TestQuickPick extends mock<IQuickPick<IQuickPickItem>>() {
+		private readonly _onDidHide = new Emitter<IQuickInputHideEvent>();
+		override readonly onDidHide = this._onDidHide.event;
+		// Not disposed with the quick pick, so that a remaining listener stays visible
+		readonly selectionEmitter = new Emitter<IQuickPickItem[]>();
+		override readonly onDidChangeSelection = this.selectionEmitter.event;
+		disposed = false;
+		override show(): void { }
+		override hide(): void { this._onDidHide.fire({ reason: QuickInputHideReason.Gesture }); }
+		override dispose(): void { this.disposed = true; this._onDidHide.dispose(); }
+	}
 
 	setup(async () => {
 		hoverDisposed = false;
 		removedEventListeners = [];
+		contextMenuActions = [];
+		quickPicks = [];
 		const TerminalCtor = (await importAMDNodeModule<typeof import('@xterm/xterm')>('@xterm/xterm', 'lib/xterm.js')).Terminal;
 		class TestTerminal extends TerminalCtor {
 			override registerDecoration(decorationOptions: IDecorationOptions): IDecoration | undefined {
@@ -104,6 +125,14 @@ suite('DecorationAddon', () => {
 		instantiationService.stub(IHoverService, {
 			setupDelayedHover: () => ({ dispose: () => hoverDisposed = true })
 		} as unknown as IHoverService);
+		instantiationService.stub(IContextMenuService, new class extends mock<IContextMenuService>() {
+			override showContextMenu(delegate: IContextMenuDelegate): void { contextMenuActions = delegate.getActions?.() ?? []; }
+		});
+		instantiationService.stub(IQuickInputService, 'createQuickPick', () => {
+			const quickPick = new TestQuickPick();
+			quickPicks.push(quickPick);
+			return quickPick;
+		});
 		xterm = store.add(new TestTerminal({
 			allowProposedApi: true,
 			cols: 80,
@@ -200,6 +229,24 @@ suite('DecorationAddon', () => {
 			strictEqual(hoverDisposed, true);
 			deepStrictEqual(removedEventListeners.sort(), ['click', 'contextmenu', 'mousedown']);
 			strictEqual(decorations.has(marker.id), false);
+		});
+		test('should dispose the visibility quick pick and its selection listener when it hides', async () => {
+			const marker = xterm.registerMarker(2)!;
+			const decoration = decorationAddon.registerCommandDecoration({ command: 'cd src', marker, exitCode: 0, timestamp: Date.now(), hasOutput: () => false } as ITerminalCommand)!;
+			decoration.element!.dispatchEvent(new MouseEvent('contextmenu'));
+			await timeout(0);
+			const toggleVisibility = contextMenuActions.find(action => action.id === 'terminal.toggleVisibility')!;
+
+			await toggleVisibility.run();
+			const [quickPick] = quickPicks;
+			const getState = () => ({ disposed: quickPick.disposed, selectionListener: quickPick.selectionEmitter.hasListeners() });
+			const whileOpen = getState();
+			quickPick.hide();
+
+			deepStrictEqual({ whileOpen, afterHide: getState() }, {
+				whileOpen: { disposed: false, selectionListener: true },
+				afterHide: { disposed: true, selectionListener: false }
+			});
 		});
 	});
 });
