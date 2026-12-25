@@ -8,7 +8,7 @@ import { deepStrictEqual, notEqual, strictEqual, throws } from 'assert';
 import { importAMDNodeModule } from '../../../../../../amdX.js';
 import { Action, IAction } from '../../../../../../base/common/actions.js';
 import { timeout } from '../../../../../../base/common/async.js';
-import { Emitter, Event } from '../../../../../../base/common/event.js';
+import { Emitter } from '../../../../../../base/common/event.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
@@ -56,7 +56,9 @@ suite('DecorationAddon', () => {
 	class TestQuickPick extends mock<IQuickPick<IQuickPickItem>>() {
 		private readonly _onDidHide = new Emitter<IQuickInputHideEvent>();
 		override readonly onDidHide = this._onDidHide.event;
-		override readonly onDidChangeSelection = Event.None;
+		// Not disposed with the quick pick, so that a remaining listener stays visible
+		readonly selectionEmitter = new Emitter<IQuickPickItem[]>();
+		override readonly onDidChangeSelection = this.selectionEmitter.event;
 		disposed = false;
 		override show(): void { }
 		override hide(): void { this._onDidHide.fire({ reason: QuickInputHideReason.Gesture }); }
@@ -228,7 +230,7 @@ suite('DecorationAddon', () => {
 			deepStrictEqual(removedEventListeners.sort(), ['click', 'contextmenu', 'mousedown']);
 			strictEqual(decorations.has(marker.id), false);
 		});
-		test('should dispose the visibility quick pick when it hides', async () => {
+		test('should dispose the visibility quick pick and its selection listener when it hides', async () => {
 			const marker = xterm.registerMarker(2)!;
 			const decoration = decorationAddon.registerCommandDecoration({ command: 'cd src', marker, exitCode: 0, timestamp: Date.now(), hasOutput: () => false } as ITerminalCommand)!;
 			decoration.element!.dispatchEvent(new MouseEvent('contextmenu'));
@@ -237,10 +239,14 @@ suite('DecorationAddon', () => {
 
 			await toggleVisibility.run();
 			const [quickPick] = quickPicks;
-			const disposedWhileOpen = quickPick.disposed;
+			const getState = () => ({ disposed: quickPick.disposed, selectionListener: quickPick.selectionEmitter.hasListeners() });
+			const whileOpen = getState();
 			quickPick.hide();
 
-			deepStrictEqual({ disposedWhileOpen, disposedAfterHide: quickPick.disposed }, { disposedWhileOpen: false, disposedAfterHide: true });
+			deepStrictEqual({ whileOpen, afterHide: getState() }, {
+				whileOpen: { disposed: false, selectionListener: true },
+				afterHide: { disposed: true, selectionListener: false }
+			});
 		});
 	});
 });
