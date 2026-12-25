@@ -17,6 +17,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
+import { DiffElementPlaceholderViewModel } from '../../../browser/diff/diffElementViewModel.js';
 import { IDiffEditorHeightCalculatorService } from '../../../browser/diff/editorHeightCalculator.js';
 import { NotebookDiffEditorEventDispatcher } from '../../../browser/diff/eventDispatcher.js';
 import { NotebookTextDiffEditor } from '../../../browser/diff/notebookDiffEditor.js';
@@ -31,7 +32,7 @@ suite('NotebookTextDiffEditor', () => {
 
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	type TestEditor = Pick<NotebookTextDiffEditor, 'clearInput' | 'setInput' | 'currentChangedIndex' | 'input'> & {
+	type TestEditor = Pick<NotebookTextDiffEditor, 'clearInput' | 'layoutNotebookCell' | 'setInput' | 'currentChangedIndex' | 'input'> & {
 		_currentChangedIndex: ISettableObservable<number>;
 		_localStore: DisposableStore;
 		_modifiedResourceDisposableStore: DisposableStore;
@@ -111,6 +112,22 @@ suite('NotebookTextDiffEditor', () => {
 		cellsDiff: { changes: [{ originalStart: 0, originalLength: 1, modifiedStart: 0, modifiedLength: 1 }], quitEarly: false },
 		metadataChanged: false
 	};
+
+	test('finished cell layouts are not kept', async () => {
+		const editor = createEditor();
+		Object.defineProperty(editor, 'window', { value: mainWindow });
+		Reflect.set(editor, 'pendingLayouts', new WeakMap());
+		const heights: number[] = [];
+		Reflect.set(editor._list, 'updateElementHeight2', (_cell: DiffElementPlaceholderViewModel, height: number) => heights.push(height));
+		const deleteLayout = spy(editor._localStore, 'delete');
+		const cell = new class extends mock<DiffElementPlaceholderViewModel>() { };
+
+		for (const height of [10, 20]) {
+			await editor.layoutNotebookCell(cell, height);
+		}
+
+		assert.deepStrictEqual({ heights, deleted: deleteLayout.callCount }, { heights: [10, 20], deleted: 2 });
+	});
 
 	for (const action of ['clear', 'replace'] as const) {
 		test(`${action} input disposes the attached view model and dispatcher`, async () => {
