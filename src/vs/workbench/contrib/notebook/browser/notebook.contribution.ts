@@ -496,14 +496,14 @@ class CellInfoContentProvider {
 					mode,
 					resource
 				);
-				this._disposables.push(disposables.add(ref.object.notebook.onDidChangeContent(e => {
+				disposables.add(ref.object.notebook.onDidChangeContent(e => {
 					if (result && e.rawEvents.some(event => (event.kind === NotebookCellsChangeType.ChangeCellMetadata || event.kind === NotebookCellsChangeType.ChangeCellLanguage) && event.index === cellIndex)) {
 						const value = getFormattedMetadataJSON(ref.object.notebook.transientOptions.transientCellMetadata, cell.metadata, cell.language, true);
 						if (result.getValue() !== value) {
 							result.setValue(value);
 						}
 					}
-				})));
+				}));
 				break;
 			}
 		}
@@ -708,14 +708,14 @@ class NotebookMetadataContentProvider {
 			return null;
 		}
 
-		this._disposables.push(disposables.add(ref.object.notebook.onDidChangeContent(e => {
+		disposables.add(ref.object.notebook.onDidChangeContent(e => {
 			if (result && e.rawEvents.some(event => (event.kind === NotebookCellsChangeType.ChangeCellContent || event.kind === NotebookCellsChangeType.ChangeDocumentMetadata || event.kind === NotebookCellsChangeType.ModelChange))) {
 				const value = getFormattedNotebookMetadataJSON(ref.object.notebook.transientOptions.transientDocumentMetadata, ref.object.notebook.metadata);
 				if (result.getValue() !== value) {
 					result.setValue(value);
 				}
 			}
-		})));
+		}));
 
 		const once = result.onWillDispose(() => {
 			disposables.dispose();
