@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { LayoutPriority, Orientation, Sizing, SplitView } from '../../../../base/browser/ui/splitview/splitview.js';
-import { Disposable, dispose, IDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, dispose, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { Event } from '../../../../base/common/event.js';
 import { isLinux } from '../../../../base/common/platform.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
@@ -165,7 +165,8 @@ export class TerminalTabbedView extends Disposable {
 			}
 		}));
 
-		this._splitView = new SplitView(parentElement, { orientation: Orientation.HORIZONTAL, proportionalLayout: false });
+		this._splitView = this._register(new SplitView(parentElement, { orientation: Orientation.HORIZONTAL, proportionalLayout: false }));
+		this._register(toDisposable(() => this._removeSashListener()));
 		this._setupSplitView(terminalOuterContainer);
 		this._updateChatTerminalsEntry();
 	}

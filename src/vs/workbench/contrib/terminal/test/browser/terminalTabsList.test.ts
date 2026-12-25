@@ -10,7 +10,6 @@ import { $, append, isHTMLElement } from '../../../../../base/browser/dom.js';
 import { StandardMouseEvent } from '../../../../../base/browser/mouseEvent.js';
 import { IAnchor } from '../../../../../base/browser/ui/contextview/contextview.js';
 import { MenuContentAction } from '../../../../../base/browser/ui/menu/menu.js';
-import { SplitView } from '../../../../../base/browser/ui/splitview/splitview.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { DisposableStore, isDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
@@ -139,23 +138,12 @@ suite('TerminalTabbedView', () => {
 		const createInstanceSpy = spy(instantiationService, 'createInstance');
 		store.add(toDisposable(() => createInstanceSpy.restore()));
 		const view = store.add(instantiationService.createInstance(TerminalTabbedView, container));
-		// Clean up existing unowned list and sash disposables without changing their production lifecycle.
+		// Clean up existing unowned list disposables without changing their production lifecycle.
 		for (const result of createInstanceSpy.returnValues) {
 			if (isDisposable(result) && (result instanceof ResourceLabels || result.constructor.name === 'TerminalTabsDragAndDrop')) {
 				store.add(result);
 			}
 		}
-		const sashDisposables = Reflect.get(view, '_sashDisposables');
-		if (Array.isArray(sashDisposables)) {
-			for (const disposable of sashDisposables) {
-				if (isDisposable(disposable)) {
-					store.add(disposable);
-				}
-			}
-		}
-		const splitView = Reflect.get(view, '_splitView');
-		assert.ok(splitView instanceof SplitView);
-		store.add(splitView);
 		const list = Reflect.get(view, '_tabList');
 		assert.ok(list instanceof TerminalTabList);
 		view.layout(500, 200);
