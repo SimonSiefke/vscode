@@ -214,6 +214,17 @@ suite('TerminalTabbedView', () => {
 		assert.ok(lastRowAfterExpansion && lastRowAfterExpansion.getBoundingClientRect().bottom <= listElement.getBoundingClientRect().bottom);
 	});
 
+	test('stops refreshing the tabs when it is disposed while they are being resized', () => {
+		const { view, container } = createTabbedView();
+		const sash = container.querySelector<HTMLElement>('.monaco-sash');
+		assert.ok(sash);
+		sash.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+		assert.ok(sash.classList.contains('active'));
+
+		// The refresh interval is reported as a leaked disposable if it outlives the view
+		view.dispose();
+	});
+
 	test('Shift+F10, ContextMenu and right click target the focused tab or its selection', () => {
 		const events: string[] = [];
 		const describeAnchor = (anchor: HTMLElement | StandardMouseEvent | IAnchor | undefined) => isHTMLElement(anchor) ? `row ${anchor.dataset.index}` : anchor instanceof StandardMouseEvent ? 'pointer' : JSON.stringify(anchor);
