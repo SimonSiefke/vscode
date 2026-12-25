@@ -139,10 +139,10 @@ export class UserDataProfilesEditor extends EditorPane implements IUserDataProfi
 		const contentsContainer = append(contentsView, $('.contents-container'));
 		this.profileWidget = this._register(this.instantiationService.createInstance(ProfileWidget, contentsContainer));
 
-		this.splitView = new SplitView(this.container, {
+		this.splitView = this._register(new SplitView(this.container, {
 			orientation: Orientation.HORIZONTAL,
 			proportionalLayout: true
-		});
+		}));
 
 		this.renderSidebar(sidebarContainer);
 		this.splitView.addView({
@@ -1387,9 +1387,9 @@ class ContentsProfileRenderer extends ProfilePropertyRenderer {
 			append(configureRowContainer, $('.profile-content-tree.file-icon-themable-tree.show-file-icons')),
 			delegate,
 			[
-				this.instantiationService.createInstance(ExistingProfileResourceTreeRenderer),
-				this.instantiationService.createInstance(NewProfileResourceTreeRenderer),
-				this.instantiationService.createInstance(ProfileResourceChildTreeItemRenderer),
+				disposables.add(this.instantiationService.createInstance(ExistingProfileResourceTreeRenderer)),
+				disposables.add(this.instantiationService.createInstance(NewProfileResourceTreeRenderer)),
+				disposables.add(this.instantiationService.createInstance(ProfileResourceChildTreeItemRenderer)),
 			],
 			this.instantiationService.createInstance(ProfileResourceTreeDataSource),
 			{
@@ -1912,7 +1912,7 @@ class ProfileResourceChildTreeItemRenderer extends AbstractProfileResourceTreeRe
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 	) {
 		super();
-		this.labels = instantiationService.createInstance(ResourceLabels, DEFAULT_LABELS_CONTAINER);
+		this.labels = this._register(instantiationService.createInstance(ResourceLabels, DEFAULT_LABELS_CONTAINER));
 		this.hoverDelegate = this._register(instantiationService.createInstance(WorkbenchHoverDelegate, 'mouse', undefined, {}));
 	}
 
