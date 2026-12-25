@@ -5,7 +5,9 @@
 
 import assert from 'assert';
 import * as sinon from 'sinon';
+import { $ } from '../../../../../base/browser/dom.js';
 import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
+import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { extUri } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -237,5 +239,49 @@ suite('Search View - folder location change', () => {
 			rerun: { aiResultsShown: false, keywordRequests: 0 },
 			search: { aiResultsShown: true, keywordRequests: 1 }
 		});
+	});
+});
+
+suite('Search View - message links', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('a search that completes after the view was disposed adds no link to the message', async () => {
+		const completeSearch = async (isDisposed: boolean) => {
+			const messageDisposables = store.add(new DisposableStore());
+			const setupManagedHover = sinon.spy(() => Disposable.None);
+			const complete: ISearchComplete = { results: [], messages: [] };
+			const view: { onSearchComplete(progressComplete: () => void, excludes: undefined, includes: undefined, complete: ISearchComplete): Promise<void> } = Object.assign(Object.create(SearchView.prototype), {
+				_cachedKeywords: [],
+				contextKeyService: { createKey: () => ({ set: () => { } }) },
+				hasSearchResultsKey: { set: () => { } },
+				hoverService: { setupManagedHover },
+				isDisposed,
+				keybindingService: { appendKeybinding: (label: string) => label },
+				messageDisposables,
+				messagesElement: $('.messages'),
+				reLayout: () => { },
+				refreshTreeController: { queue: async () => { } },
+				searchStateKey: { set: () => { } },
+				searchWidget: { setReplaceAllActionState: () => { } },
+				shouldShowAIResults: () => false,
+				tree: { hasNode: () => false },
+				viewModel: {
+					searchResult: {
+						aiTextSearchResult: { hidden: true },
+						count: () => 1,
+						fileCount: () => 1,
+						getCachedSearchComplete: () => undefined,
+						isEmpty: () => false,
+						query: { contentPattern: { pattern: 'needle' } },
+						toggleHighlights: () => { },
+					}
+				},
+			});
+			await view.onSearchComplete(() => { }, undefined, undefined, complete);
+			messageDisposables.dispose();
+			return setupManagedHover.callCount;
+		};
+
+		assert.deepStrictEqual({ open: await completeSearch(false), disposed: await completeSearch(true) }, { open: 1, disposed: 0 });
 	});
 });
