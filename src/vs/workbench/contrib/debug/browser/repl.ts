@@ -130,6 +130,7 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 	private modelChangeListener: IDisposable = Disposable.None;
 	private filter: ReplFilter;
 	private readonly filterPresetsDisposable = this._register(new DisposableStore());
+	private readonly treeDisposables = this._register(new DisposableStore());
 	private multiSessionRepl: IContextKey<boolean>;
 	private menu: IMenu;
 	private replDataSource: IAsyncDataSource<IDebugSession, IReplElement> | undefined;
@@ -247,7 +248,7 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 		}));
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('debug.console.wordWrap') && this.tree) {
-				this.tree.dispose();
+				this.treeDisposables.clear();
 				this.treeContainer.innerText = '';
 				dom.clearNode(this.treeContainer);
 				this.createReplTree();
@@ -737,7 +738,7 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 		const expressionRenderer = this.instantiationService.createInstance(DebugExpressionRenderer);
 		this.replDataSource = new ReplDataSource();
 
-		const tree = this.tree = this.instantiationService.createInstance(
+		const tree = this.tree = this.treeDisposables.add(this.instantiationService.createInstance(
 			WorkbenchAsyncDataTree<IDebugSession, IReplElement, FuzzyScore>,
 			'DebugRepl',
 			this.treeContainer,
@@ -763,9 +764,9 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 				setRowLineHeight: false,
 				supportDynamicHeights: wordWrap,
 				overrideStyles: this.getLocationBasedColors().listOverrideStyles
-			});
+			}));
 
-		this._register(tree.onDidChangeContentHeight(() => {
+		this.treeDisposables.add(tree.onDidChangeContentHeight(() => {
 			if (tree.scrollHeight !== this.previousTreeScrollHeight) {
 				// Due to rounding, the scrollTop + renderHeight will not exactly match the scrollHeight.
 				// Consider the tree to be scrolled all the way down if it is within 2px of the bottom.
@@ -782,13 +783,13 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 
 			this.previousTreeScrollHeight = tree.scrollHeight;
 		}));
-		this._register(tree.onDidScroll(e => {
+		this.treeDisposables.add(tree.onDidScroll(e => {
 			if (e.scrollTopChanged && e.scrollTop < e.oldScrollTop && e.scrollHeight === e.oldScrollHeight) {
 				this.followOutput = false;
 				this.followOutputVersion++;
 			}
 		}));
-		this._register(tree.onDidChangeCollapseState(e => {
+		this.treeDisposables.add(tree.onDidChangeCollapseState(e => {
 			const element = e.node.element?.element;
 			const isAutomaticExpansion = element instanceof ReplGroup
 				&& this.autoExpandingReplGroups.has(element.getId())
@@ -799,11 +800,11 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 			}
 		}));
 
-		this._register(tree.onContextMenu(e => this.onContextMenu(e)));
-		this._register(tree.onDidChangeFindOpenState((open) => this.findIsOpen = open));
+		this.treeDisposables.add(tree.onContextMenu(e => this.onContextMenu(e)));
+		this.treeDisposables.add(tree.onDidChangeFindOpenState((open) => this.findIsOpen = open));
 
 		let lastSelectedString: string;
-		this._register(tree.onMouseClick(() => {
+		this.treeDisposables.add(tree.onMouseClick(() => {
 			if (this.findIsOpen) {
 				return;
 			}
@@ -816,7 +817,7 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 		}));
 		// Make sure to select the session if debugging is already active
 		this.selectSession();
-		this.styleElement = domStylesheetsJs.createStyleSheet(this.container, undefined, this._store);
+		this.styleElement = domStylesheetsJs.createStyleSheet(this.container, undefined, this.treeDisposables);
 		this.onDidStyleChange();
 	}
 
@@ -951,6 +952,7 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 	override dispose(): void {
 		this.replInput?.dispose(); // Disposed before rendered? #174558
 		this.replElementsChangeListener?.dispose();
+		this.completionItemProvider?.dispose();
 		this.refreshScheduler.dispose();
 		this.modelChangeListener.dispose();
 		super.dispose();
