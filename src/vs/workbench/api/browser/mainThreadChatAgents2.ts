@@ -585,12 +585,8 @@ export class MainThreadChatAgents2 extends Disposable implements MainThreadChatA
 					const task = this._activeTasks.get(responsePartId);
 					switch (revivedProgress.kind) {
 						case 'progressTaskResult':
-							if (task && revivedProgress.content) {
-								task.complete(revivedProgress.content.value);
-								this._activeTasks.delete(responsePartId);
-							} else {
-								task?.complete(undefined);
-							}
+							task?.complete(revivedProgress.content ? revivedProgress.content.value : undefined);
+							this._activeTasks.delete(responsePartId);
 							break;
 						case 'warning':
 						case 'reference':

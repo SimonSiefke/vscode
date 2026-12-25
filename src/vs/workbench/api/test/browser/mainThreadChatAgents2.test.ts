@@ -8,6 +8,7 @@ import * as sinon from 'sinon';
 import { DeferredPromise } from '../../../../base/common/async.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Event } from '../../../../base/common/event.js';
+import { MarkdownString } from '../../../../base/common/htmlContent.js';
 import { DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { observableValue } from '../../../../base/common/observable.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -202,6 +203,23 @@ suite('MainThreadChatAgents2', function () {
 
 		assert.strictEqual(forwarded.filter(p => p.kind === 'usage').length, 0);
 		assert.ok(warnings.some(w => w.includes('req-orphan')), `expected a warning mentioning the requestId, got: ${JSON.stringify(warnings)}`);
+	});
+
+	test('forgets a progress task that finishes without a result', async function () {
+		const sessionResource = URI.parse('vscode-chat:/task-session');
+		addSession(sessionResource, []);
+		const forwarded: IChatProgress[] = [];
+		const invoke = agentImpl.invoke(makeRequest('req-task', sessionResource), parts => forwarded.push(...parts), [], CancellationToken.None);
+
+		await mainThread.$handleProgressChunk('req-task', [
+			[{ kind: 'progressTask', content: new MarkdownString('Working') }, 1],
+			[{ kind: 'progressTaskResult', content: undefined }, 1],
+			[{ kind: 'warning', content: new MarkdownString('Late warning') }, 1],
+		]);
+		resolveInvoke({});
+		await invoke;
+
+		assert.deepStrictEqual(forwarded.map(part => part.kind === 'progressTask' && { settled: part.isSettled(), progress: part.progress }), [{ settled: true, progress: [] }]);
 	});
 
 	test('logs denied tool chunks without dropping markdown or waiting for streaming callbacks', async function () {
