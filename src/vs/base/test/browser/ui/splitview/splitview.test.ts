@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import * as sinon from 'sinon';
 import { getWindow } from '../../../../browser/dom.js';
 import { Orientation, Sash, SashState } from '../../../../browser/ui/sash/sash.js';
 import { IView, LayoutPriority, Sizing, SplitView } from '../../../../browser/ui/splitview/splitview.js';
@@ -808,6 +809,29 @@ suite('Splitview', () => {
 		targetWindow.dispatchEvent(new MouseEvent('mouseup', { clientX: 160 }));
 
 		assert.deepStrictEqual({ pointerEvents: pointerEvents(), size: view1.size }, { pointerEvents: [''], size: 300 });
+	});
+
+	test('pressing a second mouse button during a sash drag leaves no key listeners behind', () => {
+		const view1 = store.add(new TestView(20, Number.POSITIVE_INFINITY));
+		const view2 = store.add(new TestView(20, Number.POSITIVE_INFINITY));
+		const splitview = store.add(new SplitView(container, { orientation: Orientation.HORIZONTAL }));
+		splitview.layout(300);
+		splitview.addView(view1, Sizing.Distribute);
+		splitview.addView(view2, Sizing.Distribute);
+
+		const targetWindow = getWindow(container);
+		const body = targetWindow.document.body;
+		const added = sinon.spy(body, 'addEventListener');
+		const removed = sinon.spy(body, 'removeEventListener');
+		store.add(toDisposable(() => { added.restore(); removed.restore(); }));
+		const keyListeners = (spy: sinon.SinonSpy) => spy.args.filter(([type]) => type === 'keydown' || type === 'keyup').length;
+
+		const sash = container.querySelector('.monaco-sash')!;
+		sash.dispatchEvent(new MouseEvent('mousedown', { clientX: 150, button: 0, bubbles: true }));
+		sash.dispatchEvent(new MouseEvent('mousedown', { clientX: 150, button: 2, bubbles: true }));
+		targetWindow.dispatchEvent(new MouseEvent('mouseup', { clientX: 150 }));
+
+		assert.deepStrictEqual({ added: keyListeners(added), removed: keyListeners(removed) }, { added: 4, removed: 4 });
 	});
 
 	test('adding a view during a sash drag ends the drag (#231311)', () => {
