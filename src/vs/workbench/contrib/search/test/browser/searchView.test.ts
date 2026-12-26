@@ -5,12 +5,26 @@
 
 import assert from 'assert';
 import * as sinon from 'sinon';
+import { $ } from '../../../../../base/browser/dom.js';
 import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
+import { Event } from '../../../../../base/common/event.js';
+import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { extUri } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { ISearchComplete, ISearchProgressItem, ITextQuery, SemanticSearchBehavior } from '../../../../services/search/common/search.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { IHoverService } from '../../../../../platform/hover/browser/hover.js';
+import { NullHoverService } from '../../../../../platform/hover/test/browser/nullHoverService.js';
+import { IWorkspaceFolderLocationService } from '../../../../../platform/workspace/common/folderLocations.js';
+import { IViewDescriptorService, ViewContainerLocation } from '../../../../common/views.js';
+import { ISearchComplete, ISearchProgressItem, ITextQuery, SemanticSearchBehavior, VIEW_ID } from '../../../../services/search/common/search.js';
+import { workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
+import { ISCMService } from '../../../scm/common/scm.js';
+import { ISearchModel, ISearchResult, ITextSearchHeading } from '../../browser/searchTreeModel/searchTreeCommon.js';
+import { ISearchViewModelWorkbenchService } from '../../browser/searchTreeModel/searchViewModelWorkbenchService.js';
 import { SearchView } from '../../browser/searchView.js';
+import { ISearchHistoryService } from '../../common/searchHistoryService.js';
 
 suite('Search View - keyword suggestions', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -236,6 +250,119 @@ suite('Search View - folder location change', () => {
 		assert.deepStrictEqual({ rerun: await runSearch(true), search: await runSearch(false) }, {
 			rerun: { aiResultsShown: false, keywordRequests: 0 },
 			search: { aiResultsShown: true, keywordRequests: 1 }
+		});
+	});
+});
+
+suite('Search View - message links', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	function createView(isDisposed: boolean) {
+		const setupManagedHover = sinon.spy(() => Disposable.None);
+		const queue = sinon.spy(async () => { });
+		const toggleHighlights = sinon.spy();
+		const view: {
+			onSearchComplete(progressComplete: () => void, excludes: undefined, includes: undefined, complete: ISearchComplete): Promise<void>;
+			updateSearchResultCount(): void;
+			updateKeywordSuggestionUI(keyword: { keyword: string }): void;
+		} = Object.assign(Object.create(SearchView.prototype), {
+			_cachedKeywords: [],
+			contextKeyService: { createKey: () => ({ set: () => { } }) },
+			hasSearchResultsKey: { set: () => { } },
+			hoverService: { setupManagedHover },
+			isDisposed,
+			keybindingService: { appendKeybinding: (label: string) => label },
+			messageDisposables: store.add(new DisposableStore()),
+			messagesElement: $('.messages'),
+			reLayout: () => { },
+			refreshTreeController: { queue },
+			searchStateKey: { set: () => { } },
+			searchWidget: { setReplaceAllActionState: () => { } },
+			shouldShowAIResults: () => false,
+			tree: { hasNode: () => false },
+			viewModel: {
+				searchResult: {
+					aiTextSearchResult: { hidden: true },
+					count: () => 1,
+					fileCount: () => 1,
+					getCachedSearchComplete: () => undefined,
+					isEmpty: () => false,
+					query: { contentPattern: { pattern: 'needle' } },
+					toggleHighlights,
+				}
+			},
+		});
+		return { view, setupManagedHover, queue, toggleHighlights };
+	}
+
+	test('disposes the links of the message together with the view', () => {
+		const links: { label: string | null; disposed: boolean }[] = [];
+		const hoverService: IHoverService = {
+			...NullHoverService,
+			setupManagedHover: (_delegate, target) => {
+				const link = { label: target.textContent, disposed: false };
+				links.push(link);
+				return { show: () => { }, hide: () => { }, update: () => { }, dispose: () => { link.disposed = true; } };
+			},
+		};
+		const instantiationService = workbenchInstantiationService({
+			configurationService: () => new TestConfigurationService({ search: {} })
+		}, store);
+		instantiationService.stub(IHoverService, hoverService);
+		instantiationService.stub(IViewDescriptorService, { onDidChangeLocation: Event.None, getViewLocationById: () => ViewContainerLocation.Sidebar });
+		instantiationService.stub(ISearchHistoryService, { onDidClearHistory: Event.None });
+		instantiationService.stub(ISCMService, { repositories: [], onDidAddRepository: Event.None, onDidRemoveRepository: Event.None });
+		instantiationService.stub(IWorkspaceFolderLocationService, { onDidChangeLocation: Event.None });
+		instantiationService.stub(ISearchViewModelWorkbenchService, {
+			searchModel: upcastPartial<ISearchModel>({
+				searchResult: upcastPartial<ISearchResult>({
+					aiTextSearchResult: upcastPartial<ITextSearchHeading>({ hidden: true }),
+					count: () => 1,
+					fileCount: () => 1,
+					isEmpty: () => false,
+					query: null,
+				})
+			})
+		});
+		const view = store.add(instantiationService.createInstance(SearchView, { id: VIEW_ID, title: 'Search' }));
+		Object.assign(view, { messagesElement: $('.messages'), tree: {} });
+
+		// eslint-disable-next-line local/code-no-bracket-notation-for-identifiers -- Show the message without rendering the whole view.
+		view['updateSearchResultCount']();
+		const open = links.map(link => ({ ...link }));
+		view.dispose();
+
+		assert.deepStrictEqual({ open, closed: links }, {
+			open: [{ label: 'Open in editor', disposed: false }],
+			closed: [{ label: 'Open in editor', disposed: true }]
+		});
+	});
+
+	test('a search that completes after the view was disposed neither refreshes nor adds a link', async () => {
+		const completeSearch = async (isDisposed: boolean) => {
+			const { view, setupManagedHover, queue, toggleHighlights } = createView(isDisposed);
+			await view.onSearchComplete(() => { }, undefined, undefined, { results: [], messages: [] });
+			return { links: setupManagedHover.callCount, refreshes: queue.callCount, highlights: toggleHighlights.callCount };
+		};
+
+		assert.deepStrictEqual({ open: await completeSearch(false), disposed: await completeSearch(true) }, {
+			open: { links: 1, refreshes: 1, highlights: 1 },
+			disposed: { links: 0, refreshes: 0, highlights: 0 }
+		});
+	});
+
+	test('AI results and keywords that arrive after the view was disposed add no link', () => {
+		const addLinks = (isDisposed: boolean) => {
+			const results = createView(isDisposed);
+			results.view.updateSearchResultCount();
+			const keywords = createView(isDisposed);
+			keywords.view.updateKeywordSuggestionUI({ keyword: 'needle' });
+			return { results: results.setupManagedHover.callCount, keywords: keywords.setupManagedHover.callCount };
+		};
+
+		assert.deepStrictEqual({ open: addLinks(false), disposed: addLinks(true) }, {
+			open: { results: 1, keywords: 1 },
+			disposed: { results: 0, keywords: 0 }
 		});
 	});
 });
