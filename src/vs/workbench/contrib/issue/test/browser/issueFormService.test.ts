@@ -10,6 +10,7 @@ import { CodeWindow, mainWindow } from '../../../../../base/browser/window.js';
 import { DeferredPromise } from '../../../../../base/common/async.js';
 import { decodeBase64, VSBuffer } from '../../../../../base/common/buffer.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
+import { Event as VSCodeEvent } from '../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
@@ -76,6 +77,22 @@ suite('IssueFormService', () => {
 		instantiationService.stub(IWorkbenchGitHubService, {});
 		return instantiationService;
 	}
+
+	test('disposes the menu when no action was found for the extension', async () => {
+		const instantiationService = createInstantiationService();
+		const events: string[] = [];
+		instantiationService.stub(IMenuService, {
+			createMenu: () => {
+				events.push('create');
+				return { onDidChange: VSCodeEvent.None, getActions: () => [], dispose: () => { events.push('dispose'); } };
+			},
+		});
+		const service = store.add(instantiationService.createInstance(IssueFormService));
+
+		const result = await service.sendReporterMenu('publisher.extension');
+
+		assert.deepStrictEqual({ result, events }, { result: undefined, events: ['create', 'dispose'] });
+	});
 
 	function createSearchService(search: IGitHubAnonymousClient['search']['issues']) {
 		const instantiationService = createInstantiationService();
