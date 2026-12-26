@@ -672,10 +672,15 @@ export class GettingStartedPage extends EditorPane {
 			this.stepsContent.classList.remove('video');
 
 			const media = stepToExpand.media;
-			this.webview.setHtml(await this.detailsRenderer.renderSVG(media.path));
 
 			let isDisposed = false;
 			this.stepDisposables.add(toDisposable(() => { isDisposed = true; }));
+
+			const svg = await this.detailsRenderer.renderSVG(media.path);
+			if (isDisposed) {
+				return; // The page was closed or shows another step
+			}
+			this.webview.setHtml(svg);
 
 			this.stepDisposables.add(this.themeService.onDidColorThemeChange(async () => {
 				// Render again since color vars change
@@ -711,7 +716,13 @@ export class GettingStartedPage extends EditorPane {
 
 			const media = stepToExpand.media;
 
+			let isDisposed = false;
+			this.stepDisposables.add(toDisposable(() => { isDisposed = true; }));
+
 			const rawHTML = await this.detailsRenderer.renderMarkdown(media.path, media.base);
+			if (isDisposed) {
+				return; // The page was closed or shows another step
+			}
 			this.webview.setHtml(rawHTML);
 
 			const serializedContextKeyExprs = rawHTML.match(/checked-on=\"([^'][^"]*)\"/g)?.map(attr => attr.slice('checked-on="'.length, -1)
@@ -735,9 +746,6 @@ export class GettingStartedPage extends EditorPane {
 					if (e.affectsSome(watchingKeys)) { postTrueKeysMessage(); }
 				}));
 			}
-
-			let isDisposed = false;
-			this.stepDisposables.add(toDisposable(() => { isDisposed = true; }));
 
 			this.stepDisposables.add(this.webview.onDidClickLink(link => {
 				if (matchesScheme(link, Schemas.https) || matchesScheme(link, Schemas.http) || (matchesScheme(link, Schemas.command))) {
@@ -800,11 +808,14 @@ export class GettingStartedPage extends EditorPane {
 			const videoPath = media.path[themeType];
 			const videoPoster = media.poster ? media.poster[themeType] : undefined;
 			const altText = media.altText ? media.altText : localize('videoAltText', "Video for {0}", stepToExpand.title);
-			const rawHTML = await this.detailsRenderer.renderVideo(videoPath, videoPoster, altText);
-			this.webview.setHtml(rawHTML);
-
 			let isDisposed = false;
 			this.stepDisposables.add(toDisposable(() => { isDisposed = true; }));
+
+			const rawHTML = await this.detailsRenderer.renderVideo(videoPath, videoPoster, altText);
+			if (isDisposed) {
+				return; // The page was closed or shows another step
+			}
+			this.webview.setHtml(rawHTML);
 
 			this.stepDisposables.add(this.themeService.onDidColorThemeChange(async () => {
 				// Render again since color vars change
