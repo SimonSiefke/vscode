@@ -2196,6 +2196,10 @@ export class SearchView extends ViewPane {
 	}
 
 	private updateKeywordSuggestionUI(keyword: AISearchKeyword) {
+		if (this.isDisposed) {
+			return;
+		}
+
 		const element = this.messagesElement.firstChild as HTMLDivElement;
 		if (this._cachedKeywords.length > 0) {
 			if (this._cachedKeywords.length >= 3) {
