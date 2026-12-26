@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Event } from '../../../../../../base/common/event.js';
-import { Disposable, IDisposable } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable } from '../../../../../../base/common/lifecycle.js';
 import { autorun } from '../../../../../../base/common/observable.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { NotebookCellTextModel } from '../../../common/model/notebookCellTextModel.js';
@@ -86,12 +86,14 @@ export class NotebookInlineDiffDecorationContribution extends Disposable impleme
 		this.deletedCellDecorator = this.instantiationService.createInstance(NotebookDeletedCellDecorator, this.notebookEditor, undefined);
 
 		this._update();
-		const onVisibleChange = Event.debounce(this.notebookEditor.onDidChangeVisibleRanges, (e) => e, 100, undefined, undefined, undefined, this._store);
+		const store = new DisposableStore();
+		this.listeners.push(store);
+		const onVisibleChange = Event.debounce(this.notebookEditor.onDidChangeVisibleRanges, (e) => e, 100, undefined, undefined, undefined, store);
 		this.listeners.push(onVisibleChange(() => this._update()));
 		this.listeners.push(this.notebookEditor.onDidChangeModel(() => this._update()));
 		if (this.notebookEditor.textModel) {
-			const onContentChange = Event.debounce(this.notebookEditor.textModel!.onDidChangeContent, (_, event) => event, 100, undefined, undefined, undefined, this._store);
-			const onOriginalContentChange = Event.debounce(this.previous.onDidChangeContent, (_, event) => event, 100, undefined, undefined, undefined, this._store);
+			const onContentChange = Event.debounce(this.notebookEditor.textModel!.onDidChangeContent, (_, event) => event, 100, undefined, undefined, undefined, store);
+			const onOriginalContentChange = Event.debounce(this.previous.onDidChangeContent, (_, event) => event, 100, undefined, undefined, undefined, store);
 			this.listeners.push(onContentChange(() => this._update()));
 			this.listeners.push(onOriginalContentChange(() => this._update()));
 		}
@@ -142,7 +144,7 @@ export class NotebookInlineDiffDecorationContribution extends Disposable impleme
 						const decorator = this.instantiationService.createInstance(NotebookCellDiffDecorator, this.notebookEditor, modifiedCell, originalCell, editor);
 						this.cellDecorators.set(modifiedCell, decorator);
 						validDiffDecorators.add(decorator);
-						this._register(editor.onDidDispose(() => {
+						decorator.add(editor.onDidDispose(() => {
 							decorator.dispose();
 							if (this.cellDecorators.get(modifiedCell) === decorator) {
 								this.cellDecorators.delete(modifiedCell);
