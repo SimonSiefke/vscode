@@ -771,7 +771,7 @@ class TestResultsPeek extends PeekViewWidget {
 			reader => inspectSubjectHasStack(this.current.read(reader)),
 		));
 
-		const menu = this.menuService.createMenu(MenuId.TestPeekTitle, menuContextKeyService);
+		const menu = this._disposables.add(this.menuService.createMenu(MenuId.TestPeekTitle, menuContextKeyService));
 		const actionBar = this._actionbarWidget!;
 		this._disposables.add(menu.onDidChange(() => {
 			actions.length = 0;
