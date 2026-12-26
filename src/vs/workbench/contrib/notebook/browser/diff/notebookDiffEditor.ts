@@ -698,9 +698,9 @@ export class NotebookTextDiffEditor extends EditorPane implements INotebookTextD
 			this._list.updateElementHeight2(cell, height);
 		};
 
-		let disposable = this.pendingLayouts.get(cell);
-		if (disposable) {
-			this._localStore.delete(disposable);
+		const pendingLayout = this.pendingLayouts.get(cell);
+		if (pendingLayout) {
+			this._localStore.delete(pendingLayout);
 		}
 
 		let r: () => void;
@@ -708,9 +708,9 @@ export class NotebookTextDiffEditor extends EditorPane implements INotebookTextD
 			this.pendingLayouts.delete(cell);
 
 			relayout(cell, height);
-			r();
+			this._localStore.delete(disposable);
 		});
-		disposable = toDisposable(() => {
+		const disposable = toDisposable(() => {
 			layoutDisposable.dispose();
 			r();
 		});
