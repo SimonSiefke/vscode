@@ -22,7 +22,7 @@ import { workbenchInstantiationService } from '../../../../test/browser/workbenc
 import { TestingExplorerView } from '../../browser/testingExplorerView.js';
 import { TestingExplorerFilter } from '../../browser/testingExplorerFilter.js';
 import { TreeProjection } from '../../browser/explorerProjections/treeProjection.js';
-import { Testing } from '../../common/constants.js';
+import { TestExplorerViewMode, Testing } from '../../common/constants.js';
 import { TestExclusions } from '../../common/testExclusions.js';
 import { ITestExplorerFilterState, TestExplorerFilterState } from '../../common/testExplorerFilterState.js';
 import { ITestProfileService } from '../../common/testProfileService.js';
@@ -134,6 +134,16 @@ suite('TestingExplorerView', () => {
 		const { view, filterState } = await createView({ kind: ResultKind.NoMatchingKb });
 		view.viewModel.tree.getHTMLElement().dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', keyCode: 90, bubbles: true }));
 		assert.deepStrictEqual({ text: filterState.text.value, treeFocused: view.viewModel.tree.isDOMFocused() }, { text: 'z', treeFocused: false });
+	});
+
+	test('switching the view mode does not add registrations', async () => {
+		const { view } = await createView({ kind: ResultKind.NoMatchingKb }, { filterText: '' });
+		const registrations = Reflect.get(Reflect.get(view.viewModel, '_store'), '_toDispose') as ReadonlySet<unknown>;
+		const before = registrations.size;
+
+		view.viewModel.viewMode = TestExplorerViewMode.List;
+
+		assert.deepStrictEqual({ viewMode: view.viewModel.viewMode, added: registrations.size - before }, { viewMode: TestExplorerViewMode.List, added: 0 });
 	});
 
 	test('batches state updates without replacing the row hover', async () => {
