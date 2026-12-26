@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { DeferredPromise } from '../../../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
-import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { DisposableStore, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
@@ -18,7 +18,7 @@ import { TestInstantiationService } from '../../../../../../platform/instantiati
 import { IKeybindingService } from '../../../../../../platform/keybinding/common/keybinding.js';
 import { MockContextKeyService } from '../../../../../../platform/keybinding/test/common/mockKeybindingService.js';
 import { ChatSpeechToTextState, IChatDictationTranscript, IChatSpeechToTextService } from '../../../../chat/browser/speechToText/chatSpeechToTextService.js';
-import { ISpeechService } from '../../../../speech/common/speechService.js';
+import { ISpeechService, ISpeechToTextEvent, SpeechToTextStatus } from '../../../../speech/common/speechService.js';
 import { ITerminalContribution, ITerminalInstance, ITerminalService } from '../../../../terminal/browser/terminal.js';
 import { postProcessTerminalDictation, TerminalVoiceSession } from '../../browser/terminalVoice.js';
 
@@ -146,6 +146,48 @@ suite('TerminalVoiceSession', () => {
 		await session.start();
 
 		assert.strictEqual(providerStarts, 1);
+		session.dispose();
+	});
+
+	test('removes the hover of the microphone icon when dictation stops', async () => {
+		const hovers = new Set<HTMLElement>();
+		instantiationService.stub(IHoverService, 'setupManagedHover', (_delegate: unknown, element: HTMLElement) => {
+			hovers.add(element);
+			return toDisposable(() => hovers.delete(element));
+		});
+		const speechEmitter = store.add(new Emitter<ISpeechToTextEvent>());
+		instantiationService.stub(ISpeechService, new class extends mock<ISpeechService>() {
+			override async createSpeechToTextSession() { return { onDidChange: speechEmitter.event }; }
+		});
+		instantiationService.stub(IChatSpeechToTextService, new class extends mock<IChatSpeechToTextService>() {
+			override readonly isConfigured = false;
+		});
+		const terminal = instantiationService.get(ITerminalService).activeInstance!;
+		const disposable = { dispose: () => { } };
+		Object.assign(terminal, {
+			registerMarker: () => disposable,
+			xterm: {
+				raw: {
+					buffer: { active: { cursorX: 0, cursorY: 0 } },
+					registerDecoration: () => ({
+						...disposable,
+						onRender: (listener: (element: HTMLElement) => void) => listener(document.createElement('div')),
+					}),
+				},
+			},
+		});
+
+		const session = TerminalVoiceSession.getInstance(instantiationService as unknown as IInstantiationService);
+		const counts: number[] = [];
+		for (let i = 0; i < 2; i++) {
+			await session.start();
+			speechEmitter.fire({ status: SpeechToTextStatus.Started });
+			counts.push(hovers.size);
+			session.stop();
+			counts.push(hovers.size);
+		}
+
+		assert.deepStrictEqual(counts, [1, 0, 1, 0]);
 		session.dispose();
 	});
 });
