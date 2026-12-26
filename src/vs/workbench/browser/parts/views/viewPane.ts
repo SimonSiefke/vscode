@@ -311,6 +311,8 @@ class ViewWelcomeController {
 
 export abstract class ViewPane extends Pane implements IView {
 
+	private static readonly iconUrls = new Map</* css selector */ string, string>();
+
 	private static readonly AlwaysShowActionsConfig = 'workbench.view.alwaysShowHeaderActions';
 
 	private _onDidFocus = this._register(new Emitter<void>());
@@ -588,12 +590,17 @@ export abstract class ViewPane extends Pane implements IView {
 			cssClass = `view-${this.id.replace(/[\.\:]/g, '-')}`;
 			const iconClass = `.pane-header .icon.${cssClass}`;
 
-			createCSSRule(iconClass, `
-				mask: ${asCSSUrl(icon)} no-repeat 50% 50%;
-				mask-size: 24px;
-				-webkit-mask: ${asCSSUrl(icon)} no-repeat 50% 50%;
-				-webkit-mask-size: 16px;
-			`);
+			// Add the rule only once, it stays in the shared stylesheet when the view is disposed
+			const iconUrl = asCSSUrl(icon);
+			if (ViewPane.iconUrls.get(iconClass) !== iconUrl) {
+				ViewPane.iconUrls.set(iconClass, iconUrl);
+				createCSSRule(iconClass, `
+					mask: ${iconUrl} no-repeat 50% 50%;
+					mask-size: 24px;
+					-webkit-mask: ${iconUrl} no-repeat 50% 50%;
+					-webkit-mask-size: 16px;
+				`);
+			}
 		} else if (ThemeIcon.isThemeIcon(icon)) {
 			cssClass = ThemeIcon.asClassName(icon);
 		}
