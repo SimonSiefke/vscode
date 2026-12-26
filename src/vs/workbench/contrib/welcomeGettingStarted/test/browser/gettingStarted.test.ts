@@ -7,20 +7,28 @@ import assert from 'assert';
 import { $, append } from '../../../../../base/browser/dom.js';
 import { Toggle } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
+import { DeferredPromise } from '../../../../../base/common/async.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Color } from '../../../../../base/common/color.js';
-import { Emitter } from '../../../../../base/common/event.js';
+import { Emitter, Event } from '../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../base/common/lifecycle.js';
+import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { IDefaultAccountService } from '../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { IMarkdownRendererService } from '../../../../../platform/markdown/browser/markdownRenderer.js';
 import { defaultToggleStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { TestThemeService } from '../../../../../platform/theme/test/common/testThemeService.js';
+import { ISizeService } from '../../../../../platform/theme/common/sizeService.js';
+import { IWorkbenchThemeService } from '../../../../services/themes/common/workbenchThemeService.js';
+import { TestEditorGroupView, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
+import { IWebviewElement, IWebviewService } from '../../../webview/browser/webview.js';
 import '../../../../browser/media/style.css';
 import '../../../../browser/media/floatingPanels.css';
 import '../../../modernUI/browser/media/editorBorder.css';
 import '../../browser/media/gettingStarted.css';
 import { GettingStartedPage } from '../../browser/gettingStarted.js';
 import { GettingStartedFocusOutline, updateGettingStartedFocusOutlineRadius } from '../../browser/gettingStartedFocusOutline.js';
-import { walkthroughStepsChanged } from '../../browser/gettingStartedService.js';
+import { IWalkthroughsService, walkthroughStepsChanged } from '../../browser/gettingStartedService.js';
 
 suite('Getting started focus styles', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -465,4 +473,82 @@ suite('Getting started walkthrough steps', () => {
 			builtIn: true,
 		});
 	});
+});
+
+suite('Getting started page disposal', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	function createPage(type: 'svg' | 'markdown' | 'video', render: () => Promise<string>) {
+		const instantiationService = workbenchInstantiationService(undefined, store);
+		const onDidClickLink = store.add(new Emitter<string>());
+		const contents = { footers: 0, webviews: 0, renderedHtml: 0 };
+		instantiationService.set(IWorkbenchThemeService, new TestThemeService() as unknown as IWorkbenchThemeService);
+		instantiationService.stub(ISizeService, { onDidChangeSizes: Event.None });
+		instantiationService.stub(IDefaultAccountService, {});
+		instantiationService.stub(IWalkthroughsService, {
+			onDidAddWalkthrough: Event.None,
+			onDidRemoveWalkthrough: Event.None,
+			onDidChangeWalkthrough: Event.None,
+			onDidProgressStep: Event.None,
+			getWalkthroughs: () => [],
+		});
+		instantiationService.stub(IMarkdownRendererService, {
+			render: () => {
+				contents.footers++;
+				return { element: $('span'), dispose: () => { contents.footers--; } };
+			}
+		});
+		instantiationService.stub(IWebviewService, {
+			createWebviewElement: () => {
+				contents.webviews++;
+				return upcastPartial<IWebviewElement>({
+					mountTo: () => { },
+					setHtml: () => { contents.renderedHtml++; },
+					postMessage: async () => true,
+					onDidClickLink: onDidClickLink.event,
+					onMessage: Event.None,
+					dispose: () => { contents.webviews--; }
+				});
+			}
+		});
+		const page = store.add(instantiationService.createInstance(GettingStartedPage, new TestEditorGroupView(1)));
+		Object.assign(page, {
+			currentWalkthrough: { id: 'walkthrough', steps: [{ id: 'step', description: [], media: { type, path: {}, altText: 'Step' } }] },
+			detailsRenderer: { renderSVG: render, renderMarkdown: render, renderVideo: render },
+			stepsContent: $('.steps'),
+		});
+		return { page, getContents: () => ({ ...contents, stepListeners: onDidClickLink.hasListeners() }) };
+	}
+
+	test('releases the content of the open walkthrough together with the page', async () => {
+		const { page, getContents } = createPage('svg', async () => '');
+
+		/* eslint-disable local/code-no-bracket-notation-for-identifiers -- Fill the page without rendering all of it. */
+		page['buildTelemetryFooter']($('.footer'));
+		await page['buildMediaComponent']('step');
+		/* eslint-enable local/code-no-bracket-notation-for-identifiers */
+		const open = getContents();
+		page.dispose();
+
+		assert.deepStrictEqual({ open, closed: getContents() }, {
+			open: { footers: 1, webviews: 1, renderedHtml: 1, stepListeners: true },
+			closed: { footers: 0, webviews: 0, renderedHtml: 1, stepListeners: false },
+		});
+	});
+
+	for (const type of ['svg', 'markdown', 'video'] as const) {
+		test(`adds nothing to a page that was closed while its ${type} was loading`, async () => {
+			const html = new DeferredPromise<string>();
+			const { page, getContents } = createPage(type, () => html.p);
+
+			// eslint-disable-next-line local/code-no-bracket-notation-for-identifiers -- Show the media without rendering the whole page.
+			const mediaShown = page['buildMediaComponent']('step');
+			page.dispose();
+			await html.complete('<code></code>');
+			await mediaShown;
+
+			// The leak check of the suite reports a listener for theme changes that stays behind
+			assert.deepStrictEqual(getContents(), { footers: 0, webviews: 0, renderedHtml: 0, stepListeners: false });
+		});
+	}
 });
