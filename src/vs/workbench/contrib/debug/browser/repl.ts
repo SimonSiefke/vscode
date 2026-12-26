@@ -654,6 +654,9 @@ export class Repl extends FilterViewPane implements IHistoryNavigationWidget {
 			const wasScrolledToBottom = this.tree.scrollTop + this.tree.renderHeight >= this.tree.scrollHeight - 2;
 			const followOutputVersion = this.followOutputVersion;
 			await this.tree.updateChildren(undefined, true, false, { diffIdentityProvider: identityProvider });
+			if (this._store.isDisposed) {
+				return; // The view was closed or moved during the update
+			}
 
 			const session = this.tree.getInput();
 			if (session) {
