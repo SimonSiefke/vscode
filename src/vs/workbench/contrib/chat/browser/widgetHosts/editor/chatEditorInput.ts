@@ -63,6 +63,7 @@ export class ChatEditorInput extends EditorInput implements IEditorCloseHandler 
 
 	private readonly modelRef = this._register(new MutableDisposable<IChatModelReference>());
 	private readonly _modelChangeListener = this._register(new MutableDisposable());
+	private readonly _editorModel = this._register(new MutableDisposable<ChatEditorModel>());
 
 	private get model(): IChatModel | undefined {
 		return this.modelRef.value?.object;
@@ -451,7 +452,11 @@ export class ChatEditorInput extends EditorInput implements IEditorCloseHandler 
 
 		this._onDidChangeLabel.fire();
 
-		return this._register(new ChatEditorModel(this.model));
+		if (this._editorModel.value?.model !== this.model) {
+			this._editorModel.value = new ChatEditorModel(this.model);
+		}
+
+		return this._editorModel.value;
 	}
 
 	private shouldReplaceEmptyLocalSession(sessionResource: URI): boolean {
@@ -484,6 +489,7 @@ export class ChatEditorInput extends EditorInput implements IEditorCloseHandler 
 	/** Release the old provider's model before resolving its replacement. */
 	releaseModel(): void {
 		this._modelChangeListener.clear();
+		this._editorModel.clear();
 		this.modelRef.clear();
 	}
 
