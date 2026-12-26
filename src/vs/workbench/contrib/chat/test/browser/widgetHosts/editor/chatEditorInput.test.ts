@@ -368,7 +368,10 @@ suite('ChatEditorInput', () => {
 				{ ...settledPolicyGate, whenInitialized: () => { throw new Error('Restoring history must not wait for policy'); } },
 				upcastPartial<ILocalChatAvailabilityService>({ hidden: constObservable(false) }),
 			));
-			assert.strictEqual((await input.resolve())?.model, model);
+			const resolved = await input.resolve();
+			assert.strictEqual(resolved?.model, model);
+			// resolving again, for example when switching back to the tab, reuses the editor model
+			assert.strictEqual(await input.resolve(), resolved);
 		});
 	}
 
