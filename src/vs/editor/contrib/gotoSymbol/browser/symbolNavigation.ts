@@ -32,7 +32,7 @@ export interface ISymbolNavigationService {
 	revealNext(source: ICodeEditor): Promise<any>;
 }
 
-class SymbolNavigationService implements ISymbolNavigationService {
+export class SymbolNavigationService implements ISymbolNavigationService {
 
 	declare readonly _serviceBrand: undefined;
 
@@ -106,6 +106,7 @@ class SymbolNavigationService implements ISymbolNavigationService {
 			}
 		});
 
+		this._currentState?.dispose();
 		this._currentState = combinedDisposable(editorState, listener);
 	}
 
