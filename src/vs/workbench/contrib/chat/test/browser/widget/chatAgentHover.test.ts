@@ -24,6 +24,7 @@ suite('ChatAgentHover', () => {
 					override readonly name = id;
 					override readonly metadata = {};
 					override readonly extensionId = new ExtensionIdentifier(`publisher.${id}`);
+					override readonly isDynamic = id === 'dynamic';
 				};
 			}
 		};
@@ -47,11 +48,12 @@ suite('ChatAgentHover', () => {
 		override readonly publisherDomain = { link: 'https://example.com', verified: true };
 	};
 
-	test('removes the extension lookup when it completes', async () => {
+	test('does not accumulate extension lookups', async () => {
 		const { hover, lookups } = createHover();
-		const registrations = Reflect.get(Reflect.get(hover, '_store'), '_toDispose') as ReadonlySet<unknown>;
+		const registrations = (hover as unknown as { readonly _store: { readonly _toDispose: ReadonlySet<object> } })._store._toDispose;
 		const before = registrations.size;
 
+		// The second round checks that a completed lookup does not block the next one.
 		for (let i = 0; i < 2; i++) {
 			hover.setAgent('agent');
 			await lookups[i].complete([verifiedExtension]);
@@ -73,5 +75,15 @@ suite('ChatAgentHover', () => {
 
 		await lookups[1].complete([verifiedExtension]);
 		assert.strictEqual(hover.domNode.classList.contains('verifiedPublisher'), true);
+	});
+
+	test('ignores the extension of the previous agent when a dynamic agent is shown', async () => {
+		const { hover, lookups } = createHover();
+
+		hover.setAgent('first');
+		hover.setAgent('dynamic'); // starts no lookup that would replace the first one
+		await lookups[0].complete([verifiedExtension]);
+
+		assert.strictEqual(hover.domNode.classList.contains('verifiedPublisher'), false);
 	});
 });
