@@ -46,7 +46,7 @@ export class TasksQuickAccessProvider extends PickerQuickAccessProvider<IPickerQ
 			return [];
 		}
 
-		const taskQuickPick = new TaskQuickPick(this._taskService, this._configurationService, this._quickInputService, this._notificationService, this._themeService, this._dialogService, this._storageService);
+		const taskQuickPick = disposables.add(this._createTaskQuickPick());
 		const topLevelPicks = await taskQuickPick.getTopLevelEntries();
 		const taskPicks: Array<IPickerQuickAccessItem | IQuickPickSeparator> = [];
 
@@ -82,9 +82,14 @@ export class TasksQuickAccessProvider extends PickerQuickAccessProvider<IPickerQ
 			quickAccessEntry.accept = async () => {
 				if (isString(task)) {
 					// switch to quick pick and show second level
-					const showResult = await taskQuickPick.show(localize('TaskService.pickRunTask', 'Select the task to run'), undefined, task);
-					if (showResult) {
-						this._taskService.run(showResult, { attachProblemMatcher: true });
+					const secondLevelQuickPick = this._createTaskQuickPick();
+					try {
+						const showResult = await secondLevelQuickPick.show(localize('TaskService.pickRunTask', 'Select the task to run'), undefined, task);
+						if (showResult) {
+							this._taskService.run(showResult, { attachProblemMatcher: true });
+						}
+					} finally {
+						secondLevelQuickPick.dispose();
 					}
 				} else {
 					this._taskService.run(await this._toTask(task), { attachProblemMatcher: true });
@@ -94,6 +99,10 @@ export class TasksQuickAccessProvider extends PickerQuickAccessProvider<IPickerQ
 			taskPicks.push(quickAccessEntry);
 		}
 		return taskPicks;
+	}
+
+	private _createTaskQuickPick(): TaskQuickPick {
+		return new TaskQuickPick(this._taskService, this._configurationService, this._quickInputService, this._notificationService, this._themeService, this._dialogService, this._storageService);
 	}
 
 	private async _toTask(task: Task | ConfiguringTask): Promise<Task | undefined> {
