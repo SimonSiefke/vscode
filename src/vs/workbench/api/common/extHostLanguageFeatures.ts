@@ -1990,7 +1990,7 @@ class CallHierarchyAdapter {
 		const pos = typeConvert.Position.to(position);
 
 		const items = await this._provider.prepareCallHierarchy(doc, pos, token);
-		if (!items || token.isCancellationRequested) {
+		if (!items || token.isCancellationRequested || (Array.isArray(items) && items.length === 0)) {
 			return undefined;
 		}
 
@@ -2070,7 +2070,7 @@ class TypeHierarchyAdapter {
 		const pos = typeConvert.Position.to(position);
 
 		const items = await this._provider.prepareTypeHierarchy(doc, pos, token);
-		if (!items || token.isCancellationRequested) {
+		if (!items || token.isCancellationRequested || (Array.isArray(items) && items.length === 0)) {
 			return undefined;
 		}
 

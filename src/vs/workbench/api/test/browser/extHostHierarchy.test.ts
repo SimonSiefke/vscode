@@ -89,6 +89,34 @@ suite('Extension host hierarchy sessions', () => {
 		await assert.rejects(extHost.$provideTypeHierarchySupertypes(handle, '1', '0', CancellationToken.None), /missing type hierarchy item/);
 	});
 
+	test('does not start a call hierarchy session for an empty result', async () => {
+		const results: vscode.CallHierarchyItem[][] = [[], [new CallHierarchyItem(SymbolKind.Function, 'active', '', resource, new Range(0, 0, 0, 1), new Range(0, 0, 0, 1))]];
+		store.add(extHost.registerCallHierarchyProvider(nullExtensionDescription, { scheme: 'test' }, {
+			prepareCallHierarchy: () => results.shift(),
+			provideCallHierarchyIncomingCalls: () => [],
+			provideCallHierarchyOutgoingCalls: () => []
+		}));
+
+		const emptyResult = await extHost.$prepareCallHierarchy(handle, resource, position, CancellationToken.None);
+		const result = await extHost.$prepareCallHierarchy(handle, resource, position, CancellationToken.None);
+
+		assert.deepStrictEqual({ emptyResult, sessions: result?.map(item => item._sessionId) }, { emptyResult: undefined, sessions: ['1'] });
+	});
+
+	test('does not start a type hierarchy session for an empty result', async () => {
+		const results: vscode.TypeHierarchyItem[][] = [[], [new TypeHierarchyItem(SymbolKind.Class, 'active', '', resource, new Range(0, 0, 0, 1), new Range(0, 0, 0, 1))]];
+		store.add(extHost.registerTypeHierarchyProvider(nullExtensionDescription, { scheme: 'test' }, {
+			prepareTypeHierarchy: () => results.shift(),
+			provideTypeHierarchySupertypes: () => [],
+			provideTypeHierarchySubtypes: () => []
+		}));
+
+		const emptyResult = await extHost.$prepareTypeHierarchy(handle, resource, position, CancellationToken.None);
+		const result = await extHost.$prepareTypeHierarchy(handle, resource, position, CancellationToken.None);
+
+		assert.deepStrictEqual({ emptyResult, sessions: result?.map(item => item._sessionId) }, { emptyResult: undefined, sessions: ['1'] });
+	});
+
 	test('keeps an active call hierarchy session until release', async () => {
 		store.add(extHost.registerCallHierarchyProvider(nullExtensionDescription, { scheme: 'test' }, {
 			prepareCallHierarchy: () => new CallHierarchyItem(SymbolKind.Function, 'active', '', resource, new Range(0, 0, 0, 1), new Range(0, 0, 0, 1)),
