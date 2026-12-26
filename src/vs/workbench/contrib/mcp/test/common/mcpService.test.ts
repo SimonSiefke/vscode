@@ -747,6 +747,28 @@ suite('Workbench - MCP - McpService', () => {
 		});
 	});
 
+	test('awaitToolRefresh stops observing the tools when they are refreshed', async () => {
+		const { mcpService, registry } = createMcpService();
+		const transport = store.add(new TestMcpMessageTransport());
+		registry.makeTestTransport = () => transport;
+		transport.setResponder('tools/list', message => ({
+			jsonrpc: MCP.JSONRPC_VERSION,
+			id: (message as MCP.JSONRPCRequest).id,
+			result: { tools: [{ name: 'refresh_probe', inputSchema: { type: 'object' } }] },
+		}));
+		mcpService.updateCollectedServers();
+		const server = mcpService.servers.get()[0];
+		assert.ok(server instanceof McpServer);
+		await server.start();
+		await waitForState(server.tools, tools => tools.length > 0);
+		const { fromServerPromise } = Reflect.get(server, '_tools') as { fromServerPromise: { debugGetObservers(): Set<unknown> } };
+		const before = fromServerPromise.debugGetObservers().size;
+
+		await server.awaitToolRefresh();
+
+		assert.strictEqual(fromServerPromise.debugGetObservers().size, before);
+	});
+
 	test('app request metadata does not change sampling policy outside chat', async () => {
 		const { mcpService, registry, instantiationService } = createMcpService();
 		instantiationService.stub(IConfigurationService, new TestConfigurationService());
