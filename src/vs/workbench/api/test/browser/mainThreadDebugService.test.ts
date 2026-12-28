@@ -310,6 +310,60 @@ suite('MainThreadDebugService', () => {
 			assert.strictEqual(response?.body.result, '=answer');
 		});
 
+		test('removes the session listeners when the adapter fails to start', async () => {
+			let failingSession: IDebugSession | undefined;
+			createDebugAdapter = session => {
+				failingSession = session;
+				throw Object.assign(new Error('adapter failed'), { showUser: false });
+			};
+			const ended: string[] = [];
+			store.add(service.onDidEndSession(e => ended.push(e.session.getId())));
+
+			const started = await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
+			// The session never started, so there is nothing left that reacts to its end
+			await failingSession!.terminate();
+
+			assert.deepStrictEqual({ started, state: failingSession!.state, ended }, { started: false, state: State.Inactive, ended: [] });
+		});
+
+		test('releases the adapter of a failed session when a similar session is started', async () => {
+			const adapters = new Map<number, MockDebugAdapter>();
+			const proxy = new class extends mock<ExtHostDebugServiceShape>() {
+				override async $startDASession(handle: number): Promise<void> {
+					const mockAdapter = store.add(new MockDebugAdapter());
+					mockAdapter.onMessage(message => mainThread.$acceptDAMessage(handle, message));
+					adapters.set(handle, mockAdapter);
+					throw Object.assign(new Error('adapter failed'), { showUser: false });
+				}
+				override $sendDAMessage(handle: number, message: DebugProtocol.ProtocolMessage): void {
+					adapters.get(handle)!.sendMessage(message);
+				}
+				override async $stopDASession(): Promise<void> { }
+				override $acceptDebugSessionActiveChanged(): void { }
+				override $acceptStackFrameFocus(): void { }
+			};
+			const mainThread = store.add(new MainThreadDebugService(SingleProxyRPCProtocol(proxy), service, new (mock<IDebugVisualizerService>())()));
+			const errors: number[] = [];
+			let count = 0;
+			createDebugAdapter = session => {
+				const index = count++;
+				const debugAdapter = store.add(mainThread.createDebugAdapter(session));
+				store.add(debugAdapter.onError(() => errors.push(index)));
+				return debugAdapter;
+			};
+
+			for (let i = 0; i < 2; i++) {
+				await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
+			}
+			errors.length = 0;
+			for (const handle of adapters.keys()) {
+				mainThread.$acceptDAError(handle, 'Error', 'late error', '');
+			}
+
+			// Only the last session is still known, because the model keeps it for the debug console
+			assert.deepStrictEqual({ started: adapters.size, errors }, { started: 2, errors: [1] });
+		});
+
 		test('ends a terminated session when restart tasks fail', async () => {
 			adapter.supportsRestartRequest = false;
 			const session = await startSession();

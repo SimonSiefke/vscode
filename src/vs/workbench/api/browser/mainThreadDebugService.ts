@@ -52,6 +52,19 @@ export class MainThreadDebugService implements MainThreadDebugServiceShape, IDeb
 		}));
 		// Need to start listening early to new session events because a custom event can come while a session is initialising
 		this._toDispose.add(debugService.onWillNewSession(session => {
+			// A session that failed to start never ends. The model removes it when a similar session is added, so release it here.
+			const sessions = new Set(debugService.getModel().getSessions(true));
+			for (const known of sessionListeners.keys()) {
+				if (!sessions.has(known)) {
+					sessionListeners.deleteAndDispose(known);
+				}
+			}
+			for (const [handle, value] of this._debugAdapters) {
+				if (!sessions.has(value.session)) {
+					this._debugAdapters.delete(handle);
+				}
+			}
+
 			let store = sessionListeners.get(session);
 			if (!store) {
 				store = new DisposableStore();

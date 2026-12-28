@@ -738,7 +738,7 @@ export class DebugService implements IDebugService {
 
 	private async launchOrAttachToSession(session: IDebugSession, forceFocus = false): Promise<void> {
 		// register listeners as the very first thing!
-		this.registerSessionListeners(session);
+		const sessionListeners = this.registerSessionListeners(session);
 
 		const dbgr = this.adapterManager.getDebugger(session.configuration.type);
 		try {
@@ -754,11 +754,15 @@ export class DebugService implements IDebugService {
 			if (this.viewModel.focusedSession === session) {
 				await this.focusStackFrame(undefined);
 			}
+			if (session.state === State.Inactive) {
+				// The adapter is gone and will not send an exit event that removes the listeners
+				this.disposables.delete(sessionListeners);
+			}
 			return Promise.reject(err);
 		}
 	}
 
-	private registerSessionListeners(session: IDebugSession): void {
+	private registerSessionListeners(session: IDebugSession): IDisposable {
 		const listenerDisposables = new DisposableStore();
 		this.disposables.add(listenerDisposables);
 
@@ -843,6 +847,8 @@ export class DebugService implements IDebugService {
 			this.model.removeExceptionBreakpointsForSession(session.getId());
 			// session.dispose(); TODO@roblourens
 		}));
+
+		return listenerDisposables;
 	}
 
 	async restartSession(session: IDebugSession, restartData?: any): Promise<void> {
