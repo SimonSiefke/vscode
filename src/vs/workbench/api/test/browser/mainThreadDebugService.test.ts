@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { raceTimeout } from '../../../../base/common/async.js';
+import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Event } from '../../../../base/common/event.js';
 import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { upcastPartial } from '../../../../base/test/common/mock.js';
@@ -14,6 +15,7 @@ import { TestConfigurationService } from '../../../../platform/configuration/tes
 import { IExtensionHostDebugService } from '../../../../platform/debug/common/extensionHostDebug.js';
 import { IOpenerService } from '../../../../platform/opener/common/opener.js';
 import { NullOpenerService } from '../../../../platform/opener/test/common/nullOpenerService.js';
+import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { ICustomEndpointTelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
 import { IWorkspaceTrustRequestService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IViewDescriptorService } from '../../../common/views.js';
@@ -176,6 +178,7 @@ suite('MainThreadDebugService', () => {
 		let service: DebugService;
 		let taskResult: TaskRunResult;
 		let createDebugAdapter: (session: IDebugSession) => IDebugAdapter;
+		let initTokens: CancellationToken[];
 
 		class RestartDebugAdapter extends MockDebugAdapter {
 			supportsRestartRequest = true;
@@ -210,6 +213,7 @@ suite('MainThreadDebugService', () => {
 			taskResult = TaskRunResult.Success;
 			adapter = store.add(new RestartDebugAdapter());
 			createDebugAdapter = () => adapter;
+			initTokens = [];
 			const instantiationService = workbenchInstantiationService({
 				configurationService: () => new TestConfigurationService({ debug: { console: { collapseIdenticalLines: true } } })
 			}, store);
@@ -219,6 +223,7 @@ suite('MainThreadDebugService', () => {
 			instantiationService.stub(IViewDescriptorService, { getViewContainerByViewId: () => null });
 			instantiationService.stub(IActivityService, new TestActivityService());
 			instantiationService.stub(ICommandService, {});
+			instantiationService.stub(IQuickInputService, { cancel: async () => { } });
 			instantiationService.stub(ITestService, {});
 			instantiationService.stub(ITestResultService, {});
 			instantiationService.stub(ICustomEndpointTelemetryService, {});
@@ -239,10 +244,14 @@ suite('MainThreadDebugService', () => {
 				dispose: () => { },
 				onDidSelectConfiguration: Event.None,
 				selectedConfiguration: { launch: undefined, name: undefined, type: undefined, getConfig: async () => undefined },
-				resolveConfigurationByProviders: async (_folder, _type, config) => config,
+				resolveConfigurationByProviders: async (_folder, _type, config, token) => {
+					initTokens.push(token);
+					return config;
+				},
 				resolveDebugConfigurationWithSubstitutedVariables: async (_folder, _type, config) => config
 			});
 			instantiationService.stubInstance(DebugTaskRunner, {
+				cancel: () => { },
 				runTask: async () => null,
 				runTaskAndCheckErrors: async () => taskResult
 			});
@@ -308,6 +317,16 @@ suite('MainThreadDebugService', () => {
 
 			const response = await raceTimeout(session.evaluate('answer', undefined, 'repl'), 1000);
 			assert.strictEqual(response?.body.result, '=answer');
+		});
+
+		test('does not keep the cancellation token of a session that was not started', async () => {
+			taskResult = TaskRunResult.Failure;
+			assert.strictEqual(await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false), false);
+			assert.strictEqual(initTokens.length, 1);
+
+			// stopping without a session cancels every start that is still pending
+			await service.stopSession(undefined);
+			assert.strictEqual(initTokens[0].isCancellationRequested, false);
 		});
 
 		test('ends a terminated session when restart tasks fail', async () => {
