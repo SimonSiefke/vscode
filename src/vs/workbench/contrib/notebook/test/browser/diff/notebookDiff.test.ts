@@ -7,13 +7,14 @@ import assert from 'assert';
 import { VSBuffer } from '../../../../../../base/common/buffer.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../../base/common/cancellation.js';
 import { IDiffResult, ISequence, LcsDiff } from '../../../../../../base/common/diff/diff.js';
-import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { Event } from '../../../../../../base/common/event.js';
+import { combinedDisposable, DisposableStore, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { Mimes } from '../../../../../../base/common/mime.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IDiffElementViewModelBase, SideBySideDiffElementViewModel } from '../../../browser/diff/diffElementViewModel.js';
-import { NotebookDiffEditorEventDispatcher } from '../../../browser/diff/eventDispatcher.js';
+import { NotebookDiffEditorEventDispatcher, NotebookDiffLayoutChangedEvent } from '../../../browser/diff/eventDispatcher.js';
 import { INotebookDiffViewModel, INotebookDiffViewModelUpdateEvent } from '../../../browser/diff/notebookDiffEditorBrowser.js';
 import { NotebookDiffViewModel, prettyChanges } from '../../../browser/diff/notebookDiffViewModel.js';
 import { CellKind, INotebookTextModel } from '../../../common/notebookCommon.js';
@@ -653,6 +654,37 @@ suite('NotebookDiff', () => {
 			assert.strictEqual((diffViewModel.items[1] as unknown as SideBySideDiffElementViewModel).original!.textModel.equal((diffViewModel.items[1] as unknown as SideBySideDiffElementViewModel).modified!.textModel), false);
 
 			await verifyChangeEventIsNotFired(diffViewModel);
+		});
+	});
+
+	test('disposes the previous notebook metadata when the diff is computed again', async () => {
+		await withTestNotebookDiffModel([
+			['x', 'javascript', CellKind.Code, [], {}],
+		], [
+			['y', 'javascript', CellKind.Code, [], {}],
+		], async (model, disposables, accessor) => {
+			let listeners = 0;
+			const eventDispatcher = disposables.add(new class extends NotebookDiffEditorEventDispatcher {
+				override readonly onDidChangeLayout: Event<NotebookDiffLayoutChangedEvent> = (listener, thisArgs) => {
+					listeners++;
+					return combinedDisposable(this._onDidChangeLayout.event(listener, thisArgs), toDisposable(() => listeners--));
+				};
+			});
+			const modified: IDiffResult = { changes: [{ originalStart: 0, originalLength: 1, modifiedStart: 0, modifiedLength: 1 }], quitEarly: false };
+			const unchanged: IDiffResult = { changes: [], quitEarly: false };
+			diffViewModel = disposables.add(new NotebookDiffViewModel(model, notebookEditorWorkerService, configurationService, eventDispatcher, accessor.get<INotebookService>(INotebookService), heightCalculator, undefined));
+
+			const listenerCounts: number[] = [];
+			for (const result of [modified, unchanged, modified]) {
+				diffResult = result;
+				await diffViewModel.computeDiff(token);
+				if (result === modified) {
+					listenerCounts.push(listeners);
+				}
+			}
+			assert.deepStrictEqual(diffViewModel.items.map(item => item.type), ['modified']);
+			// one listener for the cell and one for the notebook metadata
+			assert.deepStrictEqual(listenerCounts, [2, 2]);
 		});
 	});
 });
