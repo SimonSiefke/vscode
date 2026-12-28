@@ -1500,12 +1500,16 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 					options.set(group.id, selected);
 				}
 			}
+			const onWillDispose = new Emitter<void>();
 			session = {
 				sessionResource: sessionResource,
-				onWillDispose: Event.None,
+				onWillDispose: onWillDispose.event,
 				history: [],
 				options: options.size > 0 ? options : undefined,
-				dispose: () => { }
+				dispose: () => {
+					onWillDispose.fire();
+					onWillDispose.dispose();
+				}
 			};
 		} else {
 			this._logService.trace(`[ChatSessionsService] getOrCreateChatSession: resolving content from provider '${resolvedType}' for ${sessionResource.toString()}`);

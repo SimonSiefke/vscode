@@ -1522,6 +1522,26 @@ suite('ChatSessionsService - session resolution', () => {
 		});
 	});
 
+	test('forgets an untitled session when it is disposed', async () => {
+		const type = 'disposed-untitled';
+		const resource = URI.from({ scheme: type, path: '/untitled-1' });
+		const items = [{ id: 'model', name: 'Model', items: [{ id: 'model-1', name: 'Model 1' }] }];
+		store.add(service.registerChatSessionItemController(type, {
+			onDidChangeChatSessionItems: Event.None, items: [], refresh: async () => { },
+			getNewChatSessionInputState: async () => items,
+		}));
+		store.add(service.registerChatSessionContentProvider(type, {
+			provideChatSessionContent: async () => { throw new Error('unexpected'); },
+		}));
+
+		const session = await service.getOrCreateChatSession(resource, CancellationToken.None);
+		const before = service.getSessionOption(resource, 'model');
+		session.dispose();
+		assert.deepStrictEqual({ before, after: service.getSessionOption(resource, 'model') }, {
+			before: { id: 'model-1', name: 'Model 1' }, after: undefined,
+		});
+	});
+
 	test('reacquires an untitled session while cancelled input-state resolution is still pending', async () => {
 		const type = 'cancelled-untitled-options';
 		const resource = URI.from({ scheme: type, path: '/untitled-saved' });
