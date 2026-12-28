@@ -852,20 +852,10 @@ export class McpServer extends Disposable implements IMcpServer {
 			}
 
 			if (state.state === McpConnectionState.Kind.Error) {
-				let disposable: IDisposable;
-				state = await new Promise<McpConnectionState>((resolve, reject) => {
-					disposable = autorun(reader => {
-						const cnx = this._connection.read(reader);
-						const state = cnx?.state.read(reader);
-						if (cnx && state?.state === McpConnectionState.Kind.Error) {
-							if (!this._isQuietStart) {
-								this.showInteractiveError(cnx, state, this._lastModeDebugged);
-							} else {
-								reject(new UserInteractionRequiredError('start'));
-							}
-						}
-					});
-				}).finally(() => disposable.dispose());
+				if (errorOnUserInteraction) {
+					throw new UserInteractionRequiredError('start');
+				}
+				this.showInteractiveError(connection, state, this._lastModeDebugged);
 			}
 
 			return state;
