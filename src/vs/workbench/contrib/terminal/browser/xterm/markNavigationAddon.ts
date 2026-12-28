@@ -7,7 +7,7 @@ import { coalesce } from '../../../../../base/common/arrays.js';
 import { Disposable, DisposableStore, MutableDisposable, dispose } from '../../../../../base/common/lifecycle.js';
 import { IMarkTracker } from '../terminal.js';
 import { ITerminalCapabilityStore, ITerminalCommand, TerminalCapability } from '../../../../../platform/terminal/common/capabilities/capabilities.js';
-import type { Terminal, IMarker, ITerminalAddon, IDecoration, IBufferRange } from '@xterm/xterm';
+import type { Terminal, IMarker, ITerminalAddon, IDecoration, IDecorationOptions, IBufferRange } from '@xterm/xterm';
 import { timeout } from '../../../../../base/common/async.js';
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { TERMINAL_OVERVIEW_RULER_CURSOR_FOREGROUND_COLOR } from '../../common/terminalColorRegistry.js';
@@ -252,6 +252,20 @@ export class MarkNavigationAddon extends Disposable implements IMarkTracker, ITe
 		}
 	}
 
+	private _registerDecorationForOffset(marker: IMarker | number, offset: number, options?: Omit<IDecorationOptions, 'marker'>): IDecoration | undefined {
+		const offsetMarker = this._createMarkerForOffset(marker, offset);
+		const decoration = this._terminal?.registerDecoration({ ...options, marker: offsetMarker });
+		if (offsetMarker !== marker) {
+			// The marker was created for this decoration only and stays in the buffer until it is disposed
+			if (decoration) {
+				decoration.onDispose(() => offsetMarker.dispose());
+			} else {
+				offsetMarker.dispose();
+			}
+		}
+		return decoration;
+	}
+
 	revealCommand(command: ITerminalCommand | ICurrentPartialCommand, position: ScrollPosition = ScrollPosition.Middle): void {
 		const marker = isFullTerminalCommand(command) ? command.marker : command.commandStartMarker;
 		if (!this._terminal || !marker) {
@@ -307,9 +321,7 @@ export class MarkNavigationAddon extends Disposable implements IMarkTracker, ITe
 				return;
 			}
 			for (let i = 0; i < decorationCount; i++) {
-				const decoration = this._terminal.registerDecoration({
-					marker: this._createMarkerForOffset(startLine, i)
-				});
+				const decoration = this._registerDecorationForOffset(startLine, i);
 				if (decoration) {
 					store.add(decoration);
 					let renderedElement: HTMLElement | undefined;
@@ -353,8 +365,7 @@ export class MarkNavigationAddon extends Disposable implements IMarkTracker, ITe
 		const startLine = range.start.y;
 		const decorationCount = range.end.y - range.start.y + 1;
 		for (let i = 0; i < decorationCount; i++) {
-			const decoration = this._terminal.registerDecoration({
-				marker: this._createMarkerForOffset(startLine - 1, i),
+			const decoration = this._registerDecorationForOffset(startLine - 1, i, {
 				x: range.start.x - 1,
 				width: (range.end.x - 1) - (range.start.x - 1) + 1,
 				overviewRulerOptions: undefined
@@ -383,8 +394,7 @@ export class MarkNavigationAddon extends Disposable implements IMarkTracker, ITe
 		const startLine = toLineIndex(marker);
 		const decorationCount = endMarker ? toLineIndex(endMarker) - startLine + 1 : 1;
 		for (let i = 0; i < decorationCount; i++) {
-			const decoration = this._terminal.registerDecoration({
-				marker: this._createMarkerForOffset(marker, i),
+			const decoration = this._registerDecorationForOffset(marker, i, {
 				width: this._terminal.cols,
 				overviewRulerOptions: i === 0 ? {
 					color: color?.toString() || '#a0a0a0cc'

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { IMarker, Terminal } from '@xterm/xterm';
-import { strictEqual } from 'assert';
+import { deepStrictEqual, strictEqual } from 'assert';
 import { importAMDNodeModule } from '../../../../../../amdX.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
@@ -51,5 +51,36 @@ suite('MarkNavigationAddon', () => {
 		addon.scrollToNextMark(undefined, undefined, false);
 
 		strictEqual(markCapability.markerIteratorCalls, 2);
+	});
+
+	test('should dispose the markers created for decorations', async () => {
+		const TerminalCtor = (await importAMDNodeModule<typeof import('@xterm/xterm')>('@xterm/xterm', 'lib/xterm.js')).Terminal;
+		const terminal: Terminal = store.add(new TerminalCtor({
+			allowProposedApi: true,
+			cols: 80,
+			rows: 30,
+			logger: TestXtermLogger
+		}));
+		const instantiationService = workbenchInstantiationService({
+			configurationService: () => new TestConfigurationService()
+		}, store);
+		const addon = store.add(instantiationService.createInstance(MarkNavigationAddon, store.add(new TerminalCapabilityStore())));
+		terminal.loadAddon(addon);
+		const commandMarker = terminal.registerMarker(0);
+
+		addon.revealRange({ start: { x: 1, y: 1 }, end: { x: 5, y: 2 } });
+		const rangeMarkers = terminal.markers.filter(marker => marker !== commandMarker);
+		addon.registerTemporaryDecoration(commandMarker, 2, false);
+		const temporaryMarkers = terminal.markers.filter(marker => marker !== commandMarker);
+		deepStrictEqual({
+			range: rangeMarkers.map(marker => marker.isDisposed),
+			temporary: temporaryMarkers.map(marker => marker.isDisposed)
+		}, {
+			range: [true, true],
+			temporary: [false, false]
+		});
+
+		addon.clear();
+		deepStrictEqual(terminal.markers.slice(), [commandMarker]);
 	});
 });
