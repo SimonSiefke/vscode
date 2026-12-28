@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { DeferredPromise, timeout } from '../../../../base/common/async.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
 import { mock, upcastPartial } from '../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { TestInstantiationService } from '../../../instantiation/test/common/instantiationServiceMock.js';
@@ -26,6 +27,7 @@ import { IAgentHostTerminalManager } from '../../node/agentHostTerminalManager.j
 import { BangLocalCommand } from '../../node/localCommands/bangLocalCommand.js';
 import { AgentHostLocalCommands, LocalChatCommandRegistry, type ILocalChatCommand, type ILocalChatCommandContext, type ILocalChatCommandHandling, type ILocalChatCommandRequest } from '../../node/localCommands/localChatCommand.js';
 import { createTestChatOwnershipService } from './chatOwnershipTestUtils.js';
+import { TestAgentHostTerminalManager } from './testAgentHostTerminalManager.js';
 import { IAgentHostChatOwnershipService } from '../../node/agentHostChatOwnershipService.js';
 
 suite('AgentHostLocalCommands', () => {
@@ -188,6 +190,7 @@ suite('AgentHostLocalCommands', () => {
 			dispatch: () => { },
 			getOwner: () => session,
 			getState: () => undefined,
+			onDidDeleteSession: Event.None,
 			logService: new NullLogService(),
 			terminalManager: new class extends mock<IAgentHostTerminalManager>() {
 				override async getDefaultShell(): Promise<string> { return '/bin/bash'; }
@@ -205,5 +208,33 @@ suite('AgentHostLocalCommands', () => {
 		assert.deepStrictEqual(createdChannels.map(channel => ({ scheme: URI.parse(channel).scheme, authority: URI.parse(channel).authority })), [
 			{ scheme: 'ahp-terminal', authority: 'bang' },
 		]);
+	});
+
+	test('BangLocalCommand disposes the terminals of a deleted session only', async () => {
+		const terminalManager = disposables.add(new class extends TestAgentHostTerminalManager {
+			override getClaim(uri?: string) { return this.created.find(params => params.channel === uri)?.claim; }
+			override async sendText(): Promise<void> {
+				this.fireCommandFinished({ commandId: 'cmd-1', exitCode: 0, command: 'echo hi', output: 'hi' });
+			}
+		}());
+		const onDidDeleteSession = disposables.add(new Emitter<string>());
+		const command = disposables.add(new BangLocalCommand(upcastPartial<ILocalChatCommandContext>({
+			dispatch: () => { },
+			getOwner: channel => channel,
+			getState: () => undefined,
+			onDidDeleteSession: onDidDeleteSession.event,
+			logService: new NullLogService(),
+			terminalManager,
+		})));
+		for (const session of ['copilot:/first', 'copilot:/second']) {
+			await command.tryHandle({ turnChannel: session, turnId: 'turn-1', origin: { kind: MessageKind.User }, text: '!echo hi' })?.run();
+		}
+		const [first] = terminalManager.created.map(params => params.channel);
+
+		const disposedBefore = [...terminalManager.disposedTerminals];
+		onDidDeleteSession.fire('copilot:/first');
+		onDidDeleteSession.fire('copilot:/first');
+
+		assert.deepStrictEqual({ created: terminalManager.created.length, disposedBefore, disposedAfter: terminalManager.disposedTerminals }, { created: 2, disposedBefore: [], disposedAfter: [first] });
 	});
 });
