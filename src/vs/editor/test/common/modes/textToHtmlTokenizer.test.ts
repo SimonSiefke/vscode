@@ -92,7 +92,7 @@ suite('Editor Modes - textToHtmlTokenizer', () => {
 
 	test('tokenizeLineToHTML escapes optional element styling while preserving token styles and text', () => {
 		const tokens = new TestLineTokens([new TestLineToken(2, (1 << MetadataConsts.FOREGROUND_OFFSET) >>> 0)]);
-		const html = tokenizeLineToHTML('<&', tokens, ['', '#000000'], 0, 2, 4, false, 'line"<>&');
+		const html = tokenizeLineToHTML('<&', tokens, ['', '#000000'], 0, 2, 4, false, 'div', 'line"<>&');
 		const marker = 'line&quot;&lt;&gt;&amp;';
 		assert.strictEqual(html, `<div class="${marker}"><span class="${marker}" style="color: #000000;">&lt;&amp;</span></div>`);
 	});

@@ -75,7 +75,7 @@ class EditorTextRenderer {
 			if (lineContent === '') {
 				result += '<br>';
 			} else {
-				result += tokenizeLineToHTML(lineContent, lineTokens.inflate(), colorMap, startOffset, endOffset, tabSize, platform.isWindows, 'notebook-drag-rich-text-line');
+				result += tokenizeLineToHTML(lineContent, lineTokens.inflate(), colorMap, startOffset, endOffset, tabSize, platform.isWindows, 'div', 'notebook-drag-rich-text-line');
 			}
 		}
 

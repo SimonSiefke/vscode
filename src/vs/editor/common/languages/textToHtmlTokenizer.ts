@@ -30,10 +30,10 @@ export async function tokenizeToString(languageService: ILanguageService, text: 
 	return _tokenizeToString(text, languageService.languageIdCodec, tokenizationSupport || fallback, elementClassName);
 }
 
-export function tokenizeLineToHTML(text: string, viewLineTokens: IViewLineTokens, colorMap: string[], startOffset: number, endOffset: number, tabSize: number, useNbsp: boolean, elementClassName?: string): string {
+export function tokenizeLineToHTML(text: string, viewLineTokens: IViewLineTokens, colorMap: string[], startOffset: number, endOffset: number, tabSize: number, useNbsp: boolean, lineTag: 'div' | 'span' = 'div', elementClassName?: string): string {
 	const elementClass = elementClassName ? strings.htmlAttributeEncodeValue(elementClassName) : '';
 	const classAttribute = elementClass ? ` class="${elementClass}"` : '';
-	let result = `<div${classAttribute}>`;
+	let result = `<${lineTag}${classAttribute}>`;
 	let charIndex = 0;
 	let width = 0;
 
@@ -136,7 +136,7 @@ export function tokenizeLineToHTML(text: string, viewLineTokens: IViewLineTokens
 		}
 	}
 
-	result += `</div>`;
+	result += `</${lineTag}>`;
 	return result;
 }
 
