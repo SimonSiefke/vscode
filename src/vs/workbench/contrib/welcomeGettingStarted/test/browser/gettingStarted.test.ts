@@ -4,21 +4,27 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { $, append } from '../../../../../base/browser/dom.js';
+import { $, append, Dimension } from '../../../../../base/browser/dom.js';
 import { Toggle } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
-import { DeferredPromise } from '../../../../../base/common/async.js';
+import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
+import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Color } from '../../../../../base/common/color.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../base/common/lifecycle.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IDefaultAccountService } from '../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { MockContextKeyService } from '../../../../../platform/keybinding/test/common/mockKeybindingService.js';
 import { IMarkdownRendererService } from '../../../../../platform/markdown/browser/markdownRenderer.js';
 import { defaultToggleStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
-import { TestThemeService } from '../../../../../platform/theme/test/common/testThemeService.js';
 import { ISizeService } from '../../../../../platform/theme/common/sizeService.js';
+import { TestThemeService } from '../../../../../platform/theme/test/common/testThemeService.js';
+import { IWorkbenchAssignmentService } from '../../../../services/assignment/common/assignmentService.js';
+import { NullWorkbenchAssignmentService } from '../../../../services/assignment/test/common/nullAssignmentService.js';
 import { IWorkbenchThemeService } from '../../../../services/themes/common/workbenchThemeService.js';
 import { TestEditorGroupView, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { IWebviewElement, IWebviewService } from '../../../webview/browser/webview.js';
@@ -28,7 +34,8 @@ import '../../../modernUI/browser/media/editorBorder.css';
 import '../../browser/media/gettingStarted.css';
 import { GettingStartedPage } from '../../browser/gettingStarted.js';
 import { GettingStartedFocusOutline, updateGettingStartedFocusOutlineRadius } from '../../browser/gettingStartedFocusOutline.js';
-import { IWalkthroughsService, walkthroughStepsChanged } from '../../browser/gettingStartedService.js';
+import { GettingStartedInput } from '../../browser/gettingStartedInput.js';
+import { IResolvedWalkthrough, IResolvedWalkthroughStep, IWalkthroughsService, walkthroughStepsChanged } from '../../browser/gettingStartedService.js';
 
 suite('Getting started focus styles', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -453,7 +460,84 @@ suite('Getting started slide focus', () => {
 });
 
 suite('Getting started walkthrough steps', () => {
-	ensureNoDisposablesAreLeakedInTestSuite();
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	async function createWalkthroughPage() {
+		const instantiation = workbenchInstantiationService({
+			contextKeyService: () => new class extends MockContextKeyService {
+				override contextMatchesRules() { return true; }
+			}
+		}, store);
+		const step = upcastPartial<IResolvedWalkthroughStep>({
+			id: 'intro', title: 'Intro', description: [], when: ContextKeyExpr.true(),
+			media: { type: 'svg', path: URI.file('/intro.svg'), altText: 'Intro' },
+		});
+		const walkthrough = upcastPartial<IResolvedWalkthrough>({
+			id: 'test', title: 'Test', description: '', steps: [step], when: ContextKeyExpr.true(),
+			icon: { type: 'icon', icon: Codicon.book },
+		});
+		instantiation.stub(ISizeService, { onDidChangeSizes: Event.None });
+		instantiation.stub(IWorkbenchAssignmentService, new NullWorkbenchAssignmentService());
+		instantiation.stub(IDefaultAccountService, { currentDefaultAccount: null, getDefaultAccount: async () => null, onDidChangeDefaultAccount: Event.None });
+		instantiation.stub(IWalkthroughsService, {
+			getWalkthroughs: () => [walkthrough], progressByEvent: () => { },
+			onDidAddWalkthrough: Event.None, onDidRemoveWalkthrough: Event.None,
+			onDidChangeWalkthrough: Event.None, onDidProgressStep: Event.None,
+		});
+		const events: string[] = [];
+		instantiation.stub(IWebviewService, {
+			createWebviewElement: () => upcastPartial<IWebviewElement>({
+				mountTo: () => events.push('mount'),
+				setHtml: () => events.push('render'),
+				dispose: () => events.push('dispose'),
+				onDidClickLink: Event.None,
+			}),
+		});
+		const page = store.add(instantiation.createInstance(GettingStartedPage, new TestEditorGroupView(1)));
+		const host = append(mainWindow.document.body, $('div'));
+		store.add(toDisposable(() => host.remove()));
+		const group = append(host, $('div'));
+		page.create(group);
+		const layout = (width: number) => page.layout(new Dimension(width, 600));
+		layout(950);
+		const input = store.add(new GettingStartedInput({ selectedCategory: walkthrough.id, selectedStep: step.id }));
+		await page.setInput(input, { preserveFocus: true }, {}, CancellationToken.None);
+		return { page, host, group, layout, events };
+	}
+
+	test('walkthrough media renders on widening and after the group is reparented while wide', async () => {
+		const { host, group, layout, events } = await createWalkthroughPage();
+		const outside = append(host, $('button'));
+		outside.focus();
+		const narrow = events.splice(0);
+		layout(951);
+		await timeout(0);
+		const wide = events.splice(0);
+		append(host, $('div')).appendChild(group);
+		layout(1100);
+		await timeout(0);
+		const moved = events.splice(0);
+		layout(950);
+		assert.deepStrictEqual({ narrow, wide, moved, narrowed: events, keptFocus: mainWindow.document.activeElement === outside }, {
+			narrow: [], wide: ['mount', 'render'], moved: ['dispose', 'mount', 'render'], narrowed: ['dispose'], keptFocus: true,
+		});
+	});
+
+	test('a late render cannot update hidden walkthrough media or an editor with cleared input', async () => {
+		const { page, layout, events } = await createWalkthroughPage();
+		layout(1100);
+		layout(950);
+		await timeout(0);
+		const narrowed = events.splice(0);
+		layout(1100);
+		page.clearInput();
+		layout(1100);
+		await timeout(0);
+
+		assert.deepStrictEqual({ narrowed, cleared: events }, {
+			narrowed: ['mount', 'dispose'], cleared: ['mount', 'dispose'],
+		});
+	});
 
 	test('treats saved step IDs with or without the walkthrough prefix as unchanged, and a different step list as changed', () => {
 		const id = 'publisher.extension#walkthrough';
@@ -512,20 +596,21 @@ suite('Getting started page disposal', () => {
 			}
 		});
 		const page = store.add(instantiationService.createInstance(GettingStartedPage, new TestEditorGroupView(1)));
+		const step = { id: 'step', description: [], media: { type, path: {}, altText: 'Step' } } as unknown as IResolvedWalkthroughStep;
 		Object.assign(page, {
-			currentWalkthrough: { id: 'walkthrough', steps: [{ id: 'step', description: [], media: { type, path: {}, altText: 'Step' } }] },
+			mediaVisible: true,
 			detailsRenderer: { renderSVG: render, renderMarkdown: render, renderVideo: render },
 			stepsContent: $('.steps'),
 		});
-		return { page, getContents: () => ({ ...contents, stepListeners: onDidClickLink.hasListeners() }) };
+		return { page, step, getContents: () => ({ ...contents, stepListeners: onDidClickLink.hasListeners() }) };
 	}
 
 	test('releases the content of the open walkthrough together with the page', async () => {
-		const { page, getContents } = createPage('svg', async () => '');
+		const { page, step, getContents } = createPage('svg', async () => '');
 
 		/* eslint-disable local/code-no-bracket-notation-for-identifiers -- Fill the page without rendering all of it. */
 		page['buildTelemetryFooter']($('.footer'));
-		await page['buildMediaComponent']('step');
+		await page['buildMediaComponent'](step);
 		/* eslint-enable local/code-no-bracket-notation-for-identifiers */
 		const open = getContents();
 		page.dispose();
@@ -539,10 +624,10 @@ suite('Getting started page disposal', () => {
 	for (const type of ['svg', 'markdown', 'video'] as const) {
 		test(`adds nothing to a page that was closed while its ${type} was loading`, async () => {
 			const html = new DeferredPromise<string>();
-			const { page, getContents } = createPage(type, () => html.p);
+			const { page, step, getContents } = createPage(type, () => html.p);
 
 			// eslint-disable-next-line local/code-no-bracket-notation-for-identifiers -- Show the media without rendering the whole page.
-			const mediaShown = page['buildMediaComponent']('step');
+			const mediaShown = page['buildMediaComponent'](step);
 			page.dispose();
 			await html.complete('<code></code>');
 			await mediaShown;
