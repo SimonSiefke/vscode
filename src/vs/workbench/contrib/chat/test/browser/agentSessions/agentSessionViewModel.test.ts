@@ -2239,6 +2239,71 @@ suite('AgentSessions', () => {
 			});
 		});
 
+		test('should keep local state for sessions a provider stops listing', async () => {
+			return runWithFakedTimers({}, async () => {
+				const item = makeSimpleSessionItem('session-1');
+				const controller = new StaticChatSessionItemController([item]);
+				const registration = mockChatSessionsService.registerChatSessionItemController(chatSessionTestType, controller);
+				viewModel = disposables.add(instantiationService.createInstance(AgentSessionsModel));
+				await viewModel.resolve(chatSessionTestType);
+				viewModel.sessions[0].setPinned(true);
+				viewModel.sessions[0].setArchived(true);
+				const relist = async () => {
+					controller.setItems([item]);
+					await viewModel.resolve(chatSessionTestType);
+					return viewModel.sessions.map(session => ({ pinned: session.isPinned(), archived: session.isArchived() }));
+				};
+
+				// An error-free empty listing, e.g. after an account switch.
+				controller.setItems([]);
+				await viewModel.resolve(chatSessionTestType);
+				const afterEmptyListing = await relist();
+
+				// A provider gated off by its `when` clause is not enumerated.
+				registration.dispose();
+				await viewModel.resolve(chatSessionTestType);
+				disposables.add(mockChatSessionsService.registerChatSessionItemController(chatSessionTestType, controller));
+				const afterUnavailable = await relist();
+
+				const kept = [{ pinned: true, archived: true }];
+				assert.deepStrictEqual({ afterEmptyListing, afterUnavailable }, { afterEmptyListing: kept, afterUnavailable: kept });
+			});
+		});
+
+		test('should release observed sessions and children a provider stops listing', async () => {
+			return runWithFakedTimers({}, async () => {
+				const child = makeSimpleSessionItem('child-1');
+				const parent = makeSimpleSessionItem('parent-1', { children: [child] });
+				const controller = new StaticChatSessionItemController([parent]);
+				disposables.add(mockChatSessionsService.registerChatSessionItemController(chatSessionTestType, controller));
+				viewModel = disposables.add(instantiationService.createInstance(AgentSessionsModel));
+				await viewModel.resolve(chatSessionTestType);
+
+				// A released cache entry makes the next observeSession create a new observable.
+				const isReleasedAfter = async (items: readonly IChatSessionItem[], resource: URI) => {
+					const observed = viewModel.observeSession(resource);
+					controller.setItems(items);
+					await viewModel.resolve(chatSessionTestType);
+					const released = viewModel.observeSession(resource) !== observed;
+					controller.setItems([parent]);
+					await viewModel.resolve(chatSessionTestType);
+					return released;
+				};
+
+				assert.deepStrictEqual({
+					stillListed: await isReleasedAfter([parent], child.resource),
+					childRemoved: await isReleasedAfter([{ ...parent, children: [] }], child.resource),
+					parentRemovedChild: await isReleasedAfter([], child.resource),
+					parentRemoved: await isReleasedAfter([], parent.resource),
+				}, {
+					stillListed: false,
+					childRemoved: true,
+					parentRemovedChild: true,
+					parentRemoved: true,
+				});
+			});
+		});
+
 		test('should fire archive state changes only for effective provider transitions', async () => {
 			return runWithFakedTimers({}, async () => {
 				const item = makeSimpleSessionItem('session-1', { archived: false });
