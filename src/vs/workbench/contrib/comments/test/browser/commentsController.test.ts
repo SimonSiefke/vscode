@@ -3,11 +3,14 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { TestViewsService, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
+import { instantiateTextModel } from '../../../../../editor/test/common/testTextModel.js';
+import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import assert from 'assert';
 import sinon from 'sinon';
 import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
-import { Disposable, IDisposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { extUri } from '../../../../../base/common/resources.js';
 import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
@@ -17,7 +20,7 @@ import { Position } from '../../../../../editor/common/core/position.js';
 import { IRange, Range } from '../../../../../editor/common/core/range.js';
 import { Selection } from '../../../../../editor/common/core/selection.js';
 import { CommentThread } from '../../../../../editor/common/languages.js';
-import { ITestCodeEditor, withAsyncTestCodeEditor } from '../../../../../editor/test/browser/testCodeEditor.js';
+import { ITestCodeEditor, withAsyncTestCodeEditor, createCodeEditorServices, instantiateTestCodeEditor } from '../../../../../editor/test/browser/testCodeEditor.js';
 import { IConfigurationChangeEvent, IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService, TestExperimentConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -33,7 +36,7 @@ import { IEditorService } from '../../../../services/editor/common/editorService
 import { IViewsService } from '../../../../services/views/common/viewsService.js';
 import { CommentController, isContextMenuMouseEvent } from '../../browser/commentsController.js';
 import { CommentGlyphWidget } from '../../browser/commentGlyphWidget.js';
-import { ICommentInfo, ICommentService, CommentUserAction } from '../../browser/commentService.js';
+import { ICommentInfo, ICommentService, CommentUserAction, CommentService } from '../../browser/commentService.js';
 import { ReviewZoneWidget } from '../../browser/commentThreadZoneWidget.js';
 import { ReviewFloatingWidget } from '../../browser/commentThreadFloatingWidget.js';
 import { ICommentThreadChangedEvent } from '../../common/commentModel.js';
@@ -407,4 +410,34 @@ suite('CommentController', () => {
 			}
 		});
 	});
+
+	test('cancels a pending range refresh when the editor switches models', () => runWithFakedTimers({}, async () => {
+		const editorServices = createCodeEditorServices(store);
+		const first = store.add(instantiateTextModel(editorServices, 'first', undefined, undefined, URI.file('/first.txt')));
+		const second = store.add(instantiateTextModel(editorServices, 'second', undefined, undefined, URI.file('/second.txt')));
+		const editor = store.add(instantiateTestCodeEditor(editorServices, first));
+		const workbenchServices = workbenchInstantiationService({}, store);
+		workbenchServices.stub(IViewsService, new TestViewsService());
+		const commentService = store.add(workbenchServices.createInstance(CommentService));
+		workbenchServices.stub(ICommentService, commentService);
+		const requests: URI[] = [];
+		const getDocumentComments = sinon.stub(commentService, 'getDocumentComments').callsFake(async resource => {
+			requests.push(resource);
+			return [];
+		});
+		store.add(toDisposable(() => getDocumentComments.restore()));
+		const controller = store.add(workbenchServices.createInstance(CommentController, editor));
+
+		first.setValue('edited first');
+		assert.deepStrictEqual(requests, [first.uri]);
+		editor.setModel(second);
+		await timeout(201);
+		assert.deepStrictEqual(requests, [first.uri, second.uri]);
+
+		second.setValue('edited second');
+		await timeout(201);
+		assert.deepStrictEqual(requests, [first.uri, second.uri, second.uri]);
+
+		controller.dispose();
+	}));
 });
