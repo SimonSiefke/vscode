@@ -166,7 +166,8 @@ export class PendingSessionRenderer implements ITreeRenderer<SessionListItem, Fu
 				this.onActionError(event.error);
 			}
 		}));
-		const toolbar = disposables.add(this.instantiationService.createInstance(WorkbenchToolBar, toolbarContainer, { actionRunner }));
+		const toolbar = disposables.add(this.instantiationService.createInstance(WorkbenchToolBar, toolbarContainer, { actionRunner, actionsContainerClassName: 'session-title-toolbar-actions' }));
+		toolbar.getElement().classList.add('session-title-toolbar-root');
 		for (const type of ['pointerdown', 'pointerup', 'click', 'dblclick'] as const) {
 			disposables.add(DOM.addDisposableListener(toolbarContainer, type, e => e.stopPropagation()));
 		}

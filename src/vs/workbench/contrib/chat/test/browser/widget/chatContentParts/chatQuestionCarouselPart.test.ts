@@ -1459,7 +1459,7 @@ suite('ChatQuestionCarouselPart', () => {
 				contextElements: 0,
 				note: 'Your answer goes only to sudo.',
 				noteIcon: [{ lock: true, ariaHidden: 'true' }],
-				order: ['context', 'chat-question-description', 'chat-question-note', 'chat-question-answers'],
+				order: ['context', 'chat-question-description chat-question-input-section', 'chat-question-note chat-question-input-section', 'chat-question-answers chat-question-input-section'],
 			});
 		});
 

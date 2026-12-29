@@ -48,6 +48,7 @@ suite('SCM input layout', () => {
 			renderTemplate: element => append(element, $('div')),
 			renderElement: (node: ITreeNode<Element, void>, _index, element) => {
 				element.className = node.element === 'input' ? 'scm-input' : node.element === 'button' ? 'button-container' : node.element === 'notice' ? 'scm-repository-notice-container' : 'repository';
+				element.classList.add('scm-tree-item');
 				element.replaceChildren();
 				if (node.element !== 'repository') {
 					const control = append(element, $('div'));
@@ -89,7 +90,7 @@ suite('SCM input layout', () => {
 		const row = append(view, $('.monaco-list-row'));
 		row.setAttribute('aria-level', '1');
 		const contents = append(row, $('.monaco-tl-contents'));
-		const input = append(contents, $('.scm-input'));
+		const input = append(contents, $('.scm-input.scm-tree-item'));
 		const { instantiationService, repository } = createRepository();
 		instantiationService.stub(ISCMViewService, {});
 		const widget = store.add(instantiationService.createInstance(SCMInputWidget, input, root));

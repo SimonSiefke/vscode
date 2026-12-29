@@ -68,7 +68,7 @@
 
 /* Vertical actions */
 
-.monaco-action-bar.vertical {
+.monaco-action-bar.vertical:where(.monaco-vertical-action-bar) {
 	text-align: left;
 }
 
@@ -122,7 +122,7 @@
 	cursor: default;
 }
 
-.monaco-action-bar .action-item.action-dropdown-item > .action-dropdown-item-separator > div {
+.action-dropdown-item-separator-line {
 	width: 1px;
 }
 
@@ -147,7 +147,7 @@ editor header and the New button of the Chat view title, so that they all look t
 	height: 22px;
 }
 
-.monaco-action-bar .actions-container .action-item.action-dropdown-item.filled-split-button > .action-dropdown-item-separator > div {
+.monaco-action-bar .actions-container .action-item.action-dropdown-item.filled-split-button > .action-dropdown-item-separator > div:where(.action-dropdown-item-separator-line) {
 	height: 16px;
 }
 
@@ -192,12 +192,12 @@ geometry, such as the Extensions list, override it with more specific rules. */
 	border-right-width: 0;
 }
 
-.monaco-action-bar .action-item.action-dropdown-item:where(:has(> .action-label.filled-label)) > .action-dropdown-item-separator > div {
+.monaco-action-bar .action-item.action-dropdown-item:where(:has(> .action-label.filled-label)) > .action-dropdown-item-separator > div:where(.action-dropdown-item-separator-line) {
 	height: var(--vscode-spacing-size160);
 	background-color: var(--vscode-extensionButton-separator, var(--vscode-extensionButton-border));
 }
 
-.vscode-high-contrast .monaco-action-bar .action-item.action-dropdown-item:where(:has(> .action-label.filled-label)) > .action-dropdown-item-separator > div {
+.vscode-high-contrast .monaco-action-bar .action-item.action-dropdown-item:where(:has(> .action-label.filled-label)) > .action-dropdown-item-separator > div:where(.action-dropdown-item-separator-line) {
 	background-color: var(--vscode-button-border);
 }
 

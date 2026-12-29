@@ -110,7 +110,7 @@ export class CustomEditorOutlineModel extends Disposable implements IOutline<ICu
 				templateId: 'customEditorOutline',
 				renderTemplate: container => {
 					container.classList.add('outline-element');
-					return { iconClass: append(container, $('.outline-element-icon')), label: new IconLabel(container, { supportHighlights: true }) };
+					return { iconClass: append(container, $('.outline-element-icon')), label: new IconLabel(container, { supportHighlights: true, highlightedLabelClassName: 'outline-highlighted-label' }) };
 				},
 				renderElement: ({ element, filterData }, _index, { iconClass, label }: { iconClass: HTMLElement; label: IconLabel }) => {
 					const showIcons = configurationService.getValue(OutlineConfigKeys.icons, { resource: uri }) !== false;

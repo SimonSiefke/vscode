@@ -43,7 +43,7 @@ export class SCMStructuralDiffRenderer implements ICompressibleTreeRenderer<SCMS
 
 	renderTemplate(container: HTMLElement): StructuralDiffTemplate {
 		const disposables = new DisposableStore();
-		const row = append(container, $('.resource.scm-structural-change'));
+		const row = append(container, $('.resource.scm-structural-change.scm-tree-item'));
 		const icon = append(row, $('.scm-structural-change-icon'));
 		icon.setAttribute('aria-hidden', 'true');
 		const label = disposables.add(new IconLabel(append(row, $('.name')), { supportHighlights: true }));

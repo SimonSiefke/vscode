@@ -32,7 +32,7 @@ div.monaco-custom-toggle:not(.monaco-checkbox):focus-visible {
 	outline-offset: var(--vscode-strokeThickness, 1px);
 }
 
-.monaco-custom-toggle.disabled {
+.disabled.monaco-custom-toggle {
 	opacity: 0.4;
 	cursor: default;
 	pointer-events: none;

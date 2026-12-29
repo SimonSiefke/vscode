@@ -27,7 +27,7 @@ export function renderChatCommandButton(container: HTMLElement, command: Command
 	const tooltip = enabled ?
 		command.tooltip :
 		localize('commandButtonDisabled', "Button not available in restored chat");
-	const button = store.add(new Button(container, { ...defaultButtonStyles, supportIcons: true, title: tooltip, secondary }));
+	const button = store.add(new Button(container, { ...defaultButtonStyles, supportIcons: true, contentClassName: 'chat-command-button-content', title: tooltip, secondary }));
 	button.label = command.title;
 	button.enabled = enabled;
 

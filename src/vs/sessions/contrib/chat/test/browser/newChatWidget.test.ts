@@ -816,12 +816,12 @@ suite('NewChatWidget', () => {
 			const actionBar = append(toolbar, $('.monaco-action-bar'));
 			const split = append(actionBar, $('.action-item.monaco-dropdown-with-default.chat-submit-button-label-only'));
 			const button = append(split, $('.action-container.menu-entry.chat-submit-button.labeled.label-only'));
-			const action = append(button, $('a.action-label.codicon.codicon-arrow-up-compact', { role: 'button', tabindex: '0' }));
+			const action = append(button, $('a.action-label.chat-submit-action-label.codicon.codicon-arrow-up-compact', { role: 'button', tabindex: '0' }));
 			action.textContent = 'Send in 19 minutes';
 			const duplicate = append(button, $('span.chat-submit-button-label'));
 			duplicate.textContent = action.textContent;
 			const disabledButton = append(actionBar, $('.action-item.disabled.chat-submit-button.labeled.label-only'));
-			const disabledAction = append(disabledButton, $('a.action-label.disabled.codicon.codicon-arrow-up-compact'));
+			const disabledAction = append(disabledButton, $('a.action-label.chat-submit-action-label.disabled.codicon.codicon-arrow-up-compact'));
 			disabledAction.textContent = action.textContent;
 			action.focus();
 			assert.deepStrictEqual({
