@@ -812,7 +812,18 @@ export interface IResolvedEditorWorkingSet extends IDisposable {
 	dispose(): void;
 }
 
-export interface IEditorWorkingSetOptions {
+export type EditorWorkingSetScope = 'all' | 'mainWindow';
+
+export interface IEditorWorkingSetScopeOptions {
+
+	/**
+	 * Defaults to all windows. With `'mainWindow'`, floating windows are excluded and left untouched;
+	 * main-window modal parts retain their existing working-set lifecycle.
+	 */
+	readonly scope?: EditorWorkingSetScope;
+}
+
+export interface IEditorWorkingSetOptions extends IEditorWorkingSetScopeOptions {
 
 	/**
 	 * Keeps the focus where it is: focus outside of the editor parts is not touched,
@@ -846,17 +857,21 @@ export interface IEditorGroupContextKeyProvider<T extends ContextKeyValue> {
 	readonly onDidChange?: Event<void>;
 }
 
-/**
- * The main service to interact with editor groups across all opened editor parts.
- */
+export function isModalEditorPart(part: IEditorPart): part is IModalEditorPart {
+	return 'modalElement' in part;
+}
+
 /**
  * The main part of a window: the first part created in it, or the main
  * part when the window has none.
  */
 export function getWindowMainPart(editorGroupsService: Pick<IEditorGroupsService, 'parts' | 'mainPart'>, windowId: number): IEditorPart {
-	return editorGroupsService.parts.find(part => part.windowId === windowId) ?? editorGroupsService.mainPart;
+	return editorGroupsService.parts.find(part => part.windowId === windowId && !isModalEditorPart(part)) ?? editorGroupsService.mainPart;
 }
 
+/**
+ * The main service to interact with editor groups across all opened editor parts.
+ */
 export interface IEditorGroupsService extends IEditorGroupsContainer {
 
 	readonly _serviceBrand: undefined;
@@ -901,18 +916,17 @@ export interface IEditorGroupsService extends IEditorGroupsContainer {
 	createEditorPart(options: ICreateEditorPartOptions): IContentPart;
 
 	/**
-	 * Creates a modal editor part that shows in a modal overlay
-	 * on top of the main workbench window.
-	 *
-	 * If a modal part already exists, it will be returned
-	 * instead of creating a new one.
+	 * Creates or reuses the modal editor part of the requested window (the active window by default).
 	 */
 	createModalEditorPart(options?: IModalEditorPartOptions): Promise<IModalEditorPart>;
 
 	/**
-	 * The currently active modal editor part, if any.
+	 * The modal editor part of the active window, if any.
 	 */
 	readonly activeModalEditorPart: IModalEditorPart | undefined;
+
+	/** The modal editor part of the specified window, if any. */
+	getModalEditorPart(windowId: number): IModalEditorPart | undefined;
 
 	/**
 	 * Returns the instantiation service that is scoped to the
@@ -926,7 +940,7 @@ export interface IEditorGroupsService extends IEditorGroupsContainer {
 	 * Save a new editor working set from the currently opened
 	 * editors and group layout.
 	 */
-	saveWorkingSet(name: string): IEditorWorkingSet;
+	saveWorkingSet(name: string, options?: IEditorWorkingSetScopeOptions): IEditorWorkingSet;
 
 	/**
 	 * Returns all known editor working sets.
