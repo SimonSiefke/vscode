@@ -5,7 +5,7 @@
 
 import { localize } from '../../../../nls.js';
 import { URI } from '../../../../base/common/uri.js';
-import { IDisposable, Disposable, dispose, toDisposable } from '../../../../base/common/lifecycle.js';
+import { IDisposable, Disposable, DisposableMap, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { posix, sep, win32 } from '../../../../base/common/path.js';
 import { Emitter } from '../../../../base/common/event.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
@@ -14,6 +14,7 @@ import { IWorkspaceContextService, IWorkspace, isWorkspace, ISingleFolderWorkspa
 import { basenameOrAuthority, basename, dirname, joinPath } from '../../../../base/common/resources.js';
 import { tildify, getPathLabel } from '../../../../base/common/labels.js';
 import { ILabelService, ResourceLabelFormatter, ResourceLabelFormatting, IFormatterChangeEvent, Verbosity, ResourceLabelTemplateFormatter, IWorkspaceLabelDecorator } from '../../../../platform/label/common/label.js';
+import { ExtensionIdentifier } from '../../../../platform/extensions/common/extensions.js';
 import { ExtensionsRegistry } from '../../extensions/common/extensionsRegistry.js';
 import { match } from '../../../../base/common/glob.js';
 import { ILifecycleService } from '../../lifecycle/common/lifecycle.js';
@@ -84,15 +85,18 @@ function hasDriveLetterIgnorePlatform(path: string): boolean {
 	return !!(path && path[2] === ':');
 }
 
-class ResourceLabelFormattersHandler implements IWorkbenchContribution {
+export class ResourceLabelFormattersHandler extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'workbench.contrib.resourceLabelFormattersHandler';
 
-	private readonly formattersDisposables = new Map<ResourceLabelFormatter, IDisposable>();
+	private readonly formattersDisposables = this._register(new DisposableMap<string, DisposableStore>());
 
 	constructor(@ILabelService labelService: ILabelService) {
-		resourceLabelFormattersExtPoint.setHandler((extensions, delta) => {
+		super();
+		this._register(resourceLabelFormattersExtPoint.setHandler((extensions, delta) => {
 			for (const added of delta.added) {
+				const registrations = new DisposableStore();
+				this.formattersDisposables.set(ExtensionIdentifier.toKey(added.description.identifier), registrations);
 				for (const untrustedFormatter of added.value) {
 
 					// We cannot trust that the formatter as it comes from an extension
@@ -111,16 +115,14 @@ class ResourceLabelFormattersHandler implements IWorkbenchContribution {
 						formatter.formatting.workspaceTooltip = undefined; // workspaceTooltip is only proposed
 					}
 
-					this.formattersDisposables.set(formatter, labelService.registerFormatter(formatter));
+					registrations.add(labelService.registerFormatter(formatter));
 				}
 			}
 
 			for (const removed of delta.removed) {
-				for (const formatter of removed.value) {
-					dispose(this.formattersDisposables.get(formatter));
-				}
+				this.formattersDisposables.deleteAndDispose(ExtensionIdentifier.toKey(removed.description.identifier));
 			}
-		});
+		}));
 	}
 }
 registerWorkbenchContribution2(ResourceLabelFormattersHandler.ID, ResourceLabelFormattersHandler, WorkbenchPhase.AfterRestored);
