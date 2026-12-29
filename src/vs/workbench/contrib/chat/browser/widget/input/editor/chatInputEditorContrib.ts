@@ -91,6 +91,12 @@ class InputEditorDecorations extends Disposable {
 	private readonly inputEditorDisposables = this._register(new MutableDisposable<DisposableStore>());
 
 	private readonly updateThrottle = this._register(new ThrottledDelayer<void>(InputEditorDecorations.UPDATE_DELAY));
+	private readonly updateAsyncInputEditorDecorationsThrottled = (token: CancellationToken) => this.updateAsyncInputEditorDecorations(token);
+	private readonly handleUpdateAsyncInputEditorDecorationsError = (err: unknown) => {
+		if (!isCancellationError(err)) {
+			throw err;
+		}
+	};
 	private updateCompletion: Promise<void> | undefined;
 
 	constructor(
@@ -250,7 +256,7 @@ class InputEditorDecorations extends Disposable {
 		this.updateInputPlaceholderDecoration();
 
 		// with a delay, update the rest of the decorations
-		const completion = this.updateThrottle.trigger(token => this.updateAsyncInputEditorDecorations(token));
+		const completion = this.updateThrottle.trigger(this.updateAsyncInputEditorDecorationsThrottled);
 		// Rescheduling the pending update returns the same promise.
 		if (completion === this.updateCompletion) {
 			return;
@@ -260,12 +266,7 @@ class InputEditorDecorations extends Disposable {
 			if (this.updateCompletion === completion) {
 				this.updateCompletion = undefined;
 			}
-		}).catch(err => {
-			// Throttled delayers reject with CancellationError when disposed mid-flight.
-			if (!isCancellationError(err)) {
-				throw err;
-			}
-		});
+		}).catch(this.handleUpdateAsyncInputEditorDecorationsError);
 	}
 
 	private updateInputPlaceholderDecoration(): void {

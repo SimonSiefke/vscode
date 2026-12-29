@@ -2567,7 +2567,6 @@ export class ChangesPickerActionItem extends ActionWidgetDropdownActionViewItem 
 				const session = scope?.session.get();
 
 				return changesets.map(changeset => ({
-					...action,
 					id: `agents.changes.changeset.${getWellKnownChangesetId(changeset.id)}`,
 					label: changeset.label,
 					detail: changeset.description,
@@ -2578,6 +2577,8 @@ export class ChangesPickerActionItem extends ActionWidgetDropdownActionViewItem 
 						order: 0
 					},
 					enabled: !catalogueLoading && changeset.isEnabled.get(),
+					class: undefined,
+					tooltip: changeset.description ?? changeset.label,
 					...(changeset.id === BRANCH_CHANGES_CHANGESET_ID ? this._getBaseBranchSubmenu() : undefined),
 					run: async () => {
 						if (changes.changesetsLoadingObs.get()
