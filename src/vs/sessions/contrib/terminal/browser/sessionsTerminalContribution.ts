@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Codicon } from '../../../../base/common/codicons.js';
-import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { autorun, derived, IObservable, IReader } from '../../../../base/common/observable.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -39,7 +39,9 @@ import { AgentHostSessionTaskRunner } from './agentHostSessionTaskRunner.js';
 import { ChatWindowTerminals, IChatWindowTerminalsService } from './chatWindowTerminals.js';
 import './chatWindowTerminalActions.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { IEditorIdentifier } from '../../../../workbench/common/editor.js';
 import { IEditorGroupsService } from '../../../../workbench/services/editor/common/editorGroupsService.js';
+import { IEditorService } from '../../../../workbench/services/editor/common/editorService.js';
 import { IChatWindowService } from '../../../../workbench/contrib/chatWindow/browser/chatWindow.js';
 import { ICustomViewService } from '../../../../workbench/contrib/sessions/browser/customView.js';
 
@@ -136,6 +138,8 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 	private _customViewTerminalGeneration = 0;
 	/** Terminals that chat windows show, which the terminal panel leaves to them. */
 	private readonly _chatWindowTerminalIds = new Set<number>();
+	/** Editor terminals whose close may still wait for a confirmation, by how many closes wait. Their editors stay in place. */
+	private readonly _pendingEditorTerminalCloses = new Map<number, number>();
 	/** In-flight terminal work for drafts, retained only until each operation settles. */
 	private readonly _pendingTerminalOperations = new Map<string, IPendingTerminalOperation>();
 	/**
@@ -179,6 +183,7 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 		@IViewsService private readonly _viewsService: IViewsService,
 		@ITerminalGroupService private readonly _terminalGroupService: ITerminalGroupService,
 		@IWorkbenchLayoutService layoutService: IWorkbenchLayoutService,
+		@IEditorService private readonly _editorService: IEditorService,
 	) {
 		super();
 		this._mainWindowHost = getMainWindowHost(sessionHostService);
@@ -818,9 +823,11 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 					return [];
 				}
 				if (session && this._isTerminalOperationCancelled(session, generation)) {
-					await this._terminalService.safeDisposeTerminal(createdInstance);
-					if (!createdInstance.isDisposed) {
-						this._trackTerminalsForSession(session.sessionId, [createdInstance]);
+					// Tracked while closing it may wait for a confirmation, so that no other session takes it.
+					this._trackTerminalsForSession(session.sessionId, [createdInstance]);
+					await this._closeTerminal(createdInstance);
+					if (createdInstance.isDisposed) {
+						this._removeTerminalFromTrackedSessions(createdInstance.instanceId);
 					}
 					return [];
 				}
@@ -1248,7 +1255,7 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 				return;
 			}
 			// Skip hidden tool terminals — managed by the chat tool lifecycle
-			if (instance.shellLaunchConfig.hideFromUser || this._chatWindowTerminalIds.has(instance.instanceId)) {
+			if (instance.shellLaunchConfig.hideFromUser || this._chatWindowTerminalIds.has(instance.instanceId) || this._pendingEditorTerminalCloses.has(instance.instanceId)) {
 				continue;
 			}
 			const currentInstance = this._getAvailableTerminal(instance, 'update terminal visibility');
@@ -1278,7 +1285,7 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 				return;
 			}
 			const availableInstance = this._getAvailableTerminal(instance, 'show background terminal');
-			if (availableInstance) {
+			if (availableInstance && !this._pendingEditorTerminalCloses.has(availableInstance.instanceId)) {
 				await this._terminalService.showBackgroundTerminal(availableInstance, true);
 			}
 		}
@@ -1290,7 +1297,7 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 				break;
 			}
 			const availableInstance = this._getAvailableTerminal(instance, 'move terminal to background');
-			if (availableInstance) {
+			if (availableInstance && !this._pendingEditorTerminalCloses.has(availableInstance.instanceId)) {
 				this._logService.debug(`[SessionsTerminal] Hiding terminal ${availableInstance.instanceId} (does not belong to active key ${activeKey})`);
 				this._terminalService.moveToBackground(availableInstance);
 			}
@@ -1328,6 +1335,54 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 		}
 	}
 
+	/** The open editors that own the terminal. Chat windows release or close the terminals they show themselves. */
+	private _findTerminalEditors(instance: ITerminalInstance): IEditorIdentifier[] {
+		if (instance.target !== TerminalLocation.Editor || this._chatWindowTerminalIds.has(instance.instanceId)) {
+			return [];
+		}
+		return this._editorService.findEditors(instance.resource).filter(({ editor }) => !editor.isDisposed());
+	}
+
+	/** Keeps the editors of terminals in place while closing them may wait for a confirmation. */
+	private _reserveEditorTerminalCloses(instances: Iterable<ITerminalInstance>): IDisposable {
+		const instanceIds: number[] = [];
+		for (const instance of instances) {
+			if (this._findTerminalEditors(instance).length > 0) {
+				instanceIds.push(instance.instanceId);
+				this._pendingEditorTerminalCloses.set(instance.instanceId, (this._pendingEditorTerminalCloses.get(instance.instanceId) ?? 0) + 1);
+			}
+		}
+		return toDisposable(() => {
+			for (const instanceId of instanceIds) {
+				const remaining = this._pendingEditorTerminalCloses.get(instanceId)! - 1;
+				if (remaining === 0) {
+					this._pendingEditorTerminalCloses.delete(instanceId);
+				} else {
+					this._pendingEditorTerminalCloses.set(instanceId, remaining);
+				}
+			}
+		});
+	}
+
+	/** Closes a terminal through its editor, if it has one, which asks for confirmation; otherwise disposes it. */
+	private async _closeTerminal(instance: ITerminalInstance): Promise<void> {
+		const editors = this._findTerminalEditors(instance);
+		if (editors.length > 0) {
+			const reservation = this._reserveEditorTerminalCloses([instance]);
+			try {
+				await this._editorService.closeEditors(editors);
+			} finally {
+				reservation.dispose();
+			}
+			return;
+		}
+		if (instance.target === TerminalLocation.Editor && !this._chatWindowTerminalIds.has(instance.instanceId)) {
+			// Detach any cached or queued input before disposing its instance.
+			this._terminalService.moveToBackground(instance);
+		}
+		await this._terminalService.safeDisposeTerminal(instance);
+	}
+
 	/**
 	 * Disposes (kills) terminals associated with the given session id. Used
 	 * when a session is removed: removal is an explicit user action, so the pty
@@ -1347,66 +1402,81 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 	private async _closeTerminalsForSession(sessionId: string, reason: string): Promise<void> {
 		const activeInstance = this._terminalService.activeInstance;
 		const protectedInstanceId = activeInstance && !this._chatWindowTerminalIds.has(activeInstance.instanceId) && this._terminalService.foregroundInstances.includes(activeInstance) ? activeInstance.instanceId : undefined;
-		for (const instance of this._getTrackedTerminalsForSession(sessionId)) {
-			if (protectedInstanceId !== undefined && instance.instanceId === protectedInstanceId) {
-				this._logService.info(`[SessionsTerminal] Skipping active terminal ${instance.instanceId} for session ${sessionId} (user is working in it)`);
-				continue;
+		const instances = this._getTrackedTerminalsForSession(sessionId);
+		const editorCloses = this._reserveEditorTerminalCloses(instances.filter(instance => instance.instanceId !== protectedInstanceId));
+		try {
+			for (const instance of instances) {
+				if (protectedInstanceId !== undefined && instance.instanceId === protectedInstanceId) {
+					this._logService.info(`[SessionsTerminal] Skipping active terminal ${instance.instanceId} for session ${sessionId} (user is working in it)`);
+					continue;
+				}
+				const availableInstance = this._getAvailableTerminal(instance, `close removed session terminal for session ${sessionId}`);
+				if (!availableInstance) {
+					continue;
+				}
+				this._logService.info(`[SessionsTerminal] Killing terminal ${availableInstance.instanceId} (session: ${sessionId}, reason: ${reason})`);
+				await this._closeTerminal(availableInstance);
+				if (availableInstance.isDisposed) {
+					this._removeTerminalFromTrackedSessions(availableInstance.instanceId);
+				}
 			}
-			const availableInstance = this._getAvailableTerminal(instance, `close removed session terminal for session ${sessionId}`);
-			if (!availableInstance) {
-				continue;
-			}
-			this._logService.info(`[SessionsTerminal] Killing terminal ${availableInstance.instanceId} (session: ${sessionId}, reason: ${reason})`);
-			await this._terminalService.safeDisposeTerminal(availableInstance);
-			this._removeTerminalFromTrackedSessions(availableInstance.instanceId);
+		} finally {
+			editorCloses.dispose();
 		}
 	}
 
 	private async _closeArchivedSessionTerminals(session: ISession): Promise<void> {
 		const cleanupGeneration = this._getTerminalOperationGeneration(session.sessionId);
 		const terminals = new Map(this._getTrackedTerminalsForSession(session.sessionId).map(instance => [instance.instanceId, instance]));
-		const untrackedWorktreeTerminalIds = new Set<number>();
-		const worktreeCwd = getSessionWorktreeCwd(session);
-		const anotherLiveSessionSharesWorktree = worktreeCwd && this._sessionsManagementService.getSessions().some(candidate =>
-			candidate.sessionId !== session.sessionId
-			&& !candidate.isArchived.get()
-			&& isEqual(getSessionWorktreeCwd(candidate), worktreeCwd)
-		);
-		if (worktreeCwd && !anotherLiveSessionSharesWorktree) {
-			for (const instance of await this._findUntrackedTerminalsForResource(worktreeCwd)) {
-				if (instance.instanceId === this._terminalService.activeInstance?.instanceId) {
+		const editorCloses = new DisposableStore();
+		try {
+			editorCloses.add(this._reserveEditorTerminalCloses(terminals.values()));
+			const untrackedWorktreeTerminalIds = new Set<number>();
+			const worktreeCwd = getSessionWorktreeCwd(session);
+			const anotherLiveSessionSharesWorktree = worktreeCwd && this._sessionsManagementService.getSessions().some(candidate =>
+				candidate.sessionId !== session.sessionId
+				&& !candidate.isArchived.get()
+				&& isEqual(getSessionWorktreeCwd(candidate), worktreeCwd)
+			);
+			if (worktreeCwd && !anotherLiveSessionSharesWorktree) {
+				for (const instance of await this._findUntrackedTerminalsForResource(worktreeCwd)) {
+					if (instance.instanceId === this._terminalService.activeInstance?.instanceId) {
+						continue;
+					}
+					terminals.set(instance.instanceId, instance);
+					untrackedWorktreeTerminalIds.add(instance.instanceId);
+				}
+			}
+			if (!this._isArchiveCleanupCurrent(session.sessionId, cleanupGeneration)) {
+				return;
+			}
+
+			editorCloses.add(this._reserveEditorTerminalCloses(terminals.values()));
+			for (const instance of terminals.values()) {
+				if (!this._isArchiveCleanupCurrent(session.sessionId, cleanupGeneration)) {
+					return;
+				}
+				if (untrackedWorktreeTerminalIds.has(instance.instanceId)
+					&& (this._isTerminalTracked(instance.instanceId)
+						|| this._terminalService.activeInstance?.instanceId === instance.instanceId)) {
 					continue;
 				}
-				terminals.set(instance.instanceId, instance);
-				untrackedWorktreeTerminalIds.add(instance.instanceId);
+				const availableInstance = this._getAvailableTerminal(instance, `close archived session terminal for session ${session.sessionId}`);
+				if (!availableInstance) {
+					continue;
+				}
+				this._logService.info(`[SessionsTerminal] Killing terminal ${availableInstance.instanceId} (session archived: ${session.sessionId})`);
+				await this._closeTerminal(availableInstance);
+				if (availableInstance.isDisposed) {
+					this._removeTerminalFromTrackedSessions(availableInstance.instanceId);
+				}
+				if (!this._isArchiveCleanupCurrent(session.sessionId, cleanupGeneration)) {
+					await this._ensureActiveSessionTerminalAfterLateArchiveCleanup(session.sessionId);
+					return;
+				}
 			}
-		}
-		if (!this._isArchiveCleanupCurrent(session.sessionId, cleanupGeneration)) {
-			return;
-		}
-
-		for (const instance of terminals.values()) {
-			if (!this._isArchiveCleanupCurrent(session.sessionId, cleanupGeneration)) {
-				return;
-			}
-			if (untrackedWorktreeTerminalIds.has(instance.instanceId)
-				&& (this._isTerminalTracked(instance.instanceId)
-					|| this._terminalService.activeInstance?.instanceId === instance.instanceId)) {
-				continue;
-			}
-			const availableInstance = this._getAvailableTerminal(instance, `close archived session terminal for session ${session.sessionId}`);
-			if (!availableInstance) {
-				continue;
-			}
-			this._logService.info(`[SessionsTerminal] Killing terminal ${availableInstance.instanceId} (session archived: ${session.sessionId})`);
-			await this._terminalService.safeDisposeTerminal(availableInstance);
-			if (availableInstance.isDisposed) {
-				this._removeTerminalFromTrackedSessions(availableInstance.instanceId);
-			}
-			if (!this._isArchiveCleanupCurrent(session.sessionId, cleanupGeneration)) {
-				await this._ensureActiveSessionTerminalAfterLateArchiveCleanup(session.sessionId);
-				return;
-			}
+		} finally {
+			editorCloses.dispose();
 		}
 	}
 

@@ -5,6 +5,10 @@
 
 import assert from 'assert';
 import { DeferredPromise } from '../../../../../base/common/async.js';
+import { IResourceEditorInputIdentifier } from '../../../../../platform/editor/common/editor.js';
+import { IEditorIdentifier } from '../../../../../workbench/common/editor.js';
+import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
+import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
@@ -256,6 +260,7 @@ function makeTerminalInstance(id: number, cwd: string): TestTerminalInstance {
 
 	return {
 		instanceId: id,
+		resource: URI.from({ scheme: 'vscode-terminal', path: `/test/${id}` }),
 		get isDisposed() { return isDisposed; },
 		get shellLaunchConfig() { return shellLaunchConfig; },
 		get processReady() { return processReady; },
@@ -325,6 +330,10 @@ suite('SessionsTerminalContribution', () => {
 	let defaultCwdCalls: (URI | undefined)[];
 	let localDefaultCwdCalls: (Promise<URI> | undefined)[];
 	let vetoSafeDispose: boolean;
+	let vetoEditorClose: boolean;
+	let createTerminalsInEditor: boolean;
+	let terminalEditors: Map<number, IEditorIdentifier>;
+	let editorCloseCalls: number[];
 	let safeDisposeBarrier: DeferredPromise<void> | undefined;
 	let logService: TestLogService;
 	let allSessions: ISession[];
@@ -337,6 +346,16 @@ suite('SessionsTerminalContribution', () => {
 	let viewVisibilityEmitter: Emitter<{ id: string; visible: boolean }>;
 	let partVisibilityEmitter: Emitter<IPartVisibilityChangeEvent>;
 	let panelVisible: boolean;
+
+	function disposeTestTerminal(instance: ITerminalInstance): void {
+		disposedInstances.push(instance);
+		(instance as TestTerminalInstance)._testSetDisposed(true);
+		terminalInstances.delete(instance.instanceId);
+		backgroundedInstances.delete(instance.instanceId);
+		if (activeInstanceId === instance.instanceId) {
+			activeInstanceId = undefined;
+		}
+	}
 
 	setup(() => {
 		createdTerminals = [];
@@ -360,6 +379,10 @@ suite('SessionsTerminalContribution', () => {
 		defaultCwdCalls = [];
 		localDefaultCwdCalls = [];
 		vetoSafeDispose = false;
+		vetoEditorClose = false;
+		createTerminalsInEditor = false;
+		terminalEditors = new Map();
+		editorCloseCalls = [];
 		safeDisposeBarrier = undefined;
 		logService = new TestLogService();
 		allSessions = [];
@@ -419,6 +442,9 @@ suite('SessionsTerminalContribution', () => {
 				await terminalCreationBarriers.get(cwdStr)?.p;
 				const id = nextInstanceId++;
 				const instance = makeTerminalInstance(id, cwdStr);
+				if (createTerminalsInEditor) {
+					instance.target = TerminalLocation.Editor;
+				}
 				createdTerminals.push({ cwd: opts?.config?.cwd });
 				terminalInstances.set(id, instance);
 				if (disposeOnCreatePaths.has(cwdStr)) {
@@ -442,15 +468,12 @@ suite('SessionsTerminalContribution', () => {
 				if (vetoSafeDispose) {
 					return;
 				}
-				disposedInstances.push(instance);
-				(instance as TestTerminalInstance)._testSetDisposed(true);
-				terminalInstances.delete(instance.instanceId);
-				backgroundedInstances.delete(instance.instanceId);
-				if (activeInstanceId === instance.instanceId) {
-					activeInstanceId = undefined;
-				}
+				disposeTestTerminal(instance);
 			}
 			override moveToBackground(instance: ITerminalInstance): void {
+				// TerminalService detaches the editor input but keeps its live Editor-target instance.
+				terminalEditors.get(instance.instanceId)?.editor.dispose();
+				terminalEditors.delete(instance.instanceId);
 				backgroundedInstances.add(instance.instanceId);
 				moveToBackgroundCalls.push(instance.instanceId);
 				visibilityOperations.push(`hide:${instance.instanceId}`);
@@ -461,6 +484,25 @@ suite('SessionsTerminalContribution', () => {
 				visibilityOperations.push(`show:${instance.instanceId}`);
 			}
 		});
+
+		instantiationService.stub(IEditorService, new class extends mock<IEditorService>() {
+			override findEditors(resource: URI | IResourceEditorInputIdentifier): readonly IEditorIdentifier[] {
+				const uri = URI.isUri(resource) ? resource : resource.resource;
+				return [...terminalEditors.values()].filter(identifier => identifier.editor.resource?.toString() === uri.toString());
+			}
+			override async closeEditors(editors: readonly IEditorIdentifier[]): Promise<void> {
+				for (const editor of editors) {
+					const entry = [...terminalEditors].find(([, identifier]) => identifier === editor);
+					assert.ok(entry);
+					editorCloseCalls.push(entry[0]);
+					if (!vetoEditorClose) {
+						const instance = terminalInstances.get(entry[0]);
+						assert.ok(instance);
+						disposeTestTerminal(instance);
+					}
+				}
+			}
+		}());
 
 		instantiationService.stub(IPathService, new TestPathService(HOME_DIR));
 
@@ -1790,6 +1832,187 @@ suite('SessionsTerminalContribution', () => {
 		assert.strictEqual(activeInstanceSet.length, 0);
 		assert.ok(logService.traces.some(message => message.includes(`Cannot activate created terminal for ${cwd.fsPath}; terminal 1 is no longer available`)));
 	});
+
+	// --- terminals in editors ---
+
+	function openTestTerminalEditor(terminal: ITerminalInstance): EditorInput {
+		terminal.target = TerminalLocation.Editor;
+		const input = store.add(new class extends EditorInput {
+			override get typeId(): string { return 'test.terminal'; }
+			override get resource(): URI { return terminal.resource; }
+		});
+		terminalEditors.set(terminal.instanceId, { groupId: 1, editor: input });
+		return input;
+	}
+
+	for (const trigger of ['archive', 'remove'] as const) {
+		test(`closes a detached editor terminal on ${trigger} after switching sessions`, async () => {
+			const cwd = URI.file('/detached-editor');
+			const session = makeAgentSession({ sessionId: 'test:detached-editor', worktree: cwd, providerType: AgentSessionProviders.Background });
+			const [terminal] = await contribution.ensureTerminal(cwd, false, session);
+			const input = openTestTerminalEditor(terminal);
+			activeSessionObs.set(session, undefined);
+			await tick();
+			const other = makeAgentSession({ sessionId: 'test:other-editor-session', worktree: URI.file('/other-editor-session'), providerType: AgentSessionProviders.Background });
+			allSessions = [session, other];
+			activeSessionObs.set(other, undefined);
+			await tick();
+			const otherTerminal = terminalInstances.get(activeInstanceId!);
+			assert.ok(otherTerminal && otherTerminal !== terminal);
+			const afterSwitch = {
+				live: !terminal.isDisposed,
+				target: terminal.target,
+				backgrounded: backgroundedInstances.has(terminal.instanceId),
+				hasEditor: terminalEditors.has(terminal.instanceId),
+				inputDisposed: input.isDisposed(),
+			};
+
+			if (trigger === 'archive') {
+				onDidChangeSessions.fire({ added: [], removed: [], changed: [makeAgentSession({ sessionId: session.sessionId, worktree: cwd, providerType: AgentSessionProviders.Background, isArchived: true })] });
+			} else {
+				allSessions = [other];
+				onDidChangeSessions.fire({ added: [], removed: [session], changed: [] });
+			}
+			await tick();
+
+			assert.deepStrictEqual({
+				afterSwitch,
+				disposed: terminal.isDisposed,
+				remainingTerminals: [...terminalInstances.keys()],
+				otherDisposed: otherTerminal.isDisposed,
+				editorCloseCalls,
+				hasOldScope: (Reflect.get(contribution, '_trackedTerminalScopes') as Map<number, object>).has(terminal.instanceId),
+			}, {
+				afterSwitch: { live: true, target: TerminalLocation.Editor, backgrounded: true, hasEditor: false, inputDisposed: true },
+				disposed: true,
+				remainingTerminals: [otherTerminal.instanceId],
+				otherDisposed: false,
+				editorCloseCalls: [],
+				hasOldScope: false,
+			});
+		});
+	}
+
+	test('closes a late-created editor terminal with no open input after draft discard', async () => {
+		const cwd = URI.file('/late-editor');
+		const session = makeAgentSession({ sessionId: 'test:late-editor', worktree: cwd, providerType: AgentSessionProviders.Background });
+		const barrier = new DeferredPromise<void>();
+		terminalCreationBarriers.set(cwd.fsPath, barrier);
+		createTerminalsInEditor = true;
+		const creation = contribution.ensureTerminal(cwd, false, session);
+		try {
+			await tick();
+			onDidDiscardNewSession.fire(session);
+		} finally {
+			await barrier.complete();
+		}
+		const result = await creation;
+
+		assert.deepStrictEqual({
+			result,
+			created: createdTerminals.length,
+			disposedTargets: disposedInstances.map(instance => instance.target),
+			remaining: terminalInstances.size,
+			editorCloseCalls,
+		}, { result: [], created: 1, disposedTargets: [TerminalLocation.Editor], remaining: 0, editorCloseCalls: [] });
+	});
+
+	for (const veto of [false, true]) {
+		test(`closes an archived session's editor terminal through its editor confirmation: veto=${veto}`, async () => {
+			const cwd = URI.file('/editor-terminal');
+			const session = makeAgentSession({ sessionId: 'test:editor-session', worktree: cwd, providerType: AgentSessionProviders.Background });
+			const [terminal] = await contribution.ensureTerminal(cwd, false, session);
+			openTestTerminalEditor(terminal);
+			vetoEditorClose = veto;
+
+			onDidChangeSessions.fire({ added: [], removed: [], changed: [makeAgentSession({ sessionId: session.sessionId, worktree: cwd, providerType: AgentSessionProviders.Background, isArchived: true })] });
+			await tick();
+
+			assert.deepStrictEqual({
+				editorCloseCalls,
+				disposed: terminal.isDisposed,
+				trackedSessions: [...(Reflect.get(contribution, '_sessionTerminals') as Map<string, Set<number>>).keys()],
+				reservations: (Reflect.get(contribution, '_pendingEditorTerminalCloses') as Map<number, number>).size,
+			}, { editorCloseCalls: [terminal.instanceId], disposed: !veto, trackedSessions: veto ? [session.sessionId] : [], reservations: 0 });
+		});
+	}
+
+	test('disposes the editor terminal a chat window shows with its removed session, without an editor confirmation', async () => {
+		const cwd = URI.file('/chat-window-editor');
+		const session = makeAgentSession({ sessionId: 'test:chat-window-editor', worktree: cwd, providerType: AgentSessionProviders.Background });
+		const [terminal] = await contribution.ensureTerminal(cwd, false, session);
+		openTestTerminalEditor(terminal);
+		contribution.setShownInChatWindow(terminal, true);
+
+		onDidChangeSessions.fire({ added: [], removed: [session], changed: [] });
+		await tick();
+
+		assert.deepStrictEqual({ editorCloseCalls, disposed: terminal.isDisposed }, { editorCloseCalls: [], disposed: true });
+	});
+
+	for (const keptBy of ['veto', 'active protection'] as const) {
+		test(`cleans removed-session scope metadata after actual disposal following ${keptBy}`, async () => {
+			const cwd = URI.file('/removed-kept');
+			const removed = makeAgentSession({ sessionId: 'test:removed-kept', worktree: cwd, providerType: AgentSessionProviders.Background });
+			const [terminal] = await contribution.ensureTerminal(cwd, false, removed);
+			if (keptBy === 'veto') {
+				const standalone = makeTerminalInstance(nextInstanceId++, '/standalone');
+				terminalInstances.set(standalone.instanceId, standalone);
+				activeInstanceId = standalone.instanceId;
+				vetoSafeDispose = true;
+			}
+
+			onDidChangeSessions.fire({ added: [], removed: [removed], changed: [] });
+			await tick();
+			const kept = {
+				disposed: terminal.isDisposed,
+				sessions: [...(Reflect.get(contribution, '_sessionTerminals') as Map<string, Set<number>>).keys()],
+				scopes: (Reflect.get(contribution, '_trackedTerminalScopes') as Map<number, object>).size,
+			};
+			(terminal as TestTerminalInstance)._testSetDisposed(true);
+			terminalInstances.delete(terminal.instanceId);
+			onDidDisposeInstance.fire(terminal);
+
+			assert.deepStrictEqual({
+				kept,
+				sessionsAfterDisposal: (Reflect.get(contribution, '_sessionTerminals') as Map<string, Set<number>>).size,
+				scopesAfterDisposal: (Reflect.get(contribution, '_trackedTerminalScopes') as Map<number, object>).size,
+			}, { kept: { disposed: false, sessions: [], scopes: 1 }, sessionsAfterDisposal: 0, scopesAfterDisposal: 0 });
+		});
+	}
+
+	for (const veto of [false, true]) {
+		test(`reserves a late discarded-draft terminal while close confirmation is pending: veto=${veto}`, async () => {
+			const cwd = URI.file('/worktree');
+			const first = makeAgentSession({ sessionId: 'test:pending-close', worktree: cwd, providerType: AgentSessionProviders.Background });
+			const next = makeAgentSession({ sessionId: 'test:during-close', worktree: cwd, providerType: AgentSessionProviders.Background });
+			const creationBarrier = new DeferredPromise<void>();
+			const closeBarrier = new DeferredPromise<void>();
+			terminalCreationBarriers.set(cwd.fsPath, creationBarrier);
+			safeDisposeBarrier = closeBarrier;
+			vetoSafeDispose = veto;
+			const creation = contribution.ensureTerminal(cwd, false, first);
+			await tick();
+			onDidDiscardNewSession.fire(first);
+			await creationBarrier.complete();
+			await tick();
+			const original = [...terminalInstances.values()][0];
+			assert.ok(original);
+			let replacement: ITerminalInstance;
+			try {
+				[replacement] = await contribution.ensureTerminal(cwd, false, next);
+			} finally {
+				await closeBarrier.complete();
+			}
+
+			assert.deepStrictEqual({
+				created: await creation,
+				adopted: replacement.instanceId === original.instanceId,
+				replacementDisposed: replacement.isDisposed,
+				originalDisposed: original.isDisposed,
+			}, { created: [], adopted: false, replacementDisposed: false, originalDisposed: !veto });
+		});
+	}
 
 	// --- new-session draft replacement ---
 
