@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, realpathSync } from 'fs';
 import { realpath } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
@@ -35,7 +35,8 @@ suite('Protocol WebSocket - Resource Operations', function () {
 
 	setup(async function () {
 		this.timeout(getAgentHostE2ETestTimeout(10_000, 30_000));
-		testDirectory = mkdtempSync(join(tmpdir(), 'agent-host-resource-'));
+		// `resourceResolve` reports real paths, and the temporary folder can be a link on macOS.
+		testDirectory = realpathSync(mkdtempSync(join(tmpdir(), 'agent-host-resource-')));
 		client = new TestProtocolClient(server.port);
 		await client.connect();
 		await client.call('initialize', { protocolVersions: [PROTOCOL_VERSION], clientId: `resource-client-${++clientCounter}` });

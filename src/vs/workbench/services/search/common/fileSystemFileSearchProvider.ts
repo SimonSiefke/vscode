@@ -8,13 +8,23 @@ import { CancellationToken, CancellationTokenSource } from '../../../../base/com
 import { CancellationError } from '../../../../base/common/errors.js';
 import { createItemsByFuzzyScoreComparator, FuzzyScorerCache, IItemAccessor, prepareQuery } from '../../../../base/common/fuzzyScorer.js';
 import * as glob from '../../../../base/common/glob.js';
+import { hash } from '../../../../base/common/hash.js';
 import { Disposable, DisposableMap, DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { ResourceSet } from '../../../../base/common/map.js';
 import { basename, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
-import { FileType, IFileService } from '../../../../platform/files/common/files.js';
+import { FileType, hasFileRealpathCapability, IFileService } from '../../../../platform/files/common/files.js';
 import { IgnoreFile } from './ignoreFile.js';
 import { IFileQuery, IFolderQuery, ISearchComplete, ISearchResultProvider, ITextQuery, isFilePatternMatch, QueryGlobTester } from './search.js';
+
+/** A directory on the current walk. */
+interface IAncestor {
+	readonly directory: URI;
+	/** Hash of the directory's entry names, so only matching listings need a real path. */
+	readonly listing: number;
+	realpath?: Promise<string | undefined>;
+	readonly parent: IAncestor | undefined;
+}
 
 interface IFileSearchCache extends IDisposable {
 	readonly cancellation: CancellationTokenSource;
@@ -107,7 +117,8 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 		const limiter = disposables.add(new Limiter<[string, FileType][]>(16));
 		const tester = new QueryGlobTester(query, folderQuery);
 		const files: URI[] = [];
-		const visit = async (directory: URI, relativeDirectory: string, parentIgnore?: IgnoreFile, isParentExcluded = false): Promise<void> => {
+		const realpath = hasFileRealpathCapability(provider) ? (directory: URI) => provider.realpath(directory).catch(() => undefined) : undefined;
+		const visit = async (directory: URI, relativeDirectory: string, ancestors: IAncestor | undefined, parentIgnore?: IgnoreFile, isParentExcluded = false): Promise<void> => {
 			if (token.isCancellationRequested) {
 				throw new CancellationError();
 			}
@@ -117,6 +128,20 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 				}
 				return provider.readdir(directory);
 			});
+			if (realpath) {
+				// Like the local search, skip a directory link back to an ancestor. Such a
+				// link lists the same entries, so only then compare real paths.
+				const self: IAncestor = { directory, listing: hash(entries.map(([name]) => name).sort().join('/')), parent: ancestors };
+				for (let ancestor = ancestors; ancestor; ancestor = ancestor.parent) {
+					if (ancestor.listing === self.listing) {
+						const [ancestorRealpath, directoryRealpath] = await Promise.all([ancestor.realpath ??= realpath(ancestor.directory), self.realpath ??= realpath(directory)]);
+						if (directoryRealpath !== undefined && directoryRealpath === ancestorRealpath) {
+							return;
+						}
+					}
+				}
+				ancestors = self;
+			}
 			let ignore = parentIgnore;
 			// Parent and global ignore files can be outside the host's granted query roots.
 			if (!folderQuery.disregardIgnoreFiles) {
@@ -151,7 +176,7 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 				}
 				const resource = joinPath(directory, name);
 				if (isDirectory) {
-					directories.push(visit(resource, `${relativePath}/`, ignore, isExcluded));
+					directories.push(visit(resource, `${relativePath}/`, ancestors, ignore, isExcluded));
 				} else if ((type & FileType.File) && !isExcluded && tester.includedInQuerySync(relativePath, name, sibling => siblings.has(sibling))) {
 					files.push(resource);
 				}
@@ -159,7 +184,7 @@ export class FileSystemFileSearchProvider extends Disposable implements ISearchR
 			await Promises.settled(directories);
 		};
 		try {
-			await visit(folderQuery.folder, '');
+			await visit(folderQuery.folder, '', undefined);
 			return files;
 		} finally {
 			disposables.dispose();
