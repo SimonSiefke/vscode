@@ -1203,6 +1203,13 @@ export class ExtHostChatSessions extends Disposable implements ExtHostChatSessio
 		return typeConvert.ChatSessionItem.from(updatedItem);
 	}
 
+	$disposeChatSessionInputState(controllerHandle: number, sessionResourceComponents: UriComponents): void {
+		const controllerData = this._chatSessionItemControllers.get(controllerHandle);
+		if (controllerData) {
+			this._disposeInputStatesForResource(controllerData.inputStates, URI.revive(sessionResourceComponents));
+		}
+	}
+
 	async $provideChatSessionInputState(controllerHandle: number, sessionResourceComponents: UriComponents | undefined, token: CancellationToken): Promise<vscode.ChatSessionProviderOptionGroup[] | undefined> {
 		const controllerData = this._chatSessionItemControllers.get(controllerHandle);
 		if (!controllerData) {

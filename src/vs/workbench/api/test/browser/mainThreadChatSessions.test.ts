@@ -77,6 +77,7 @@ suite('ObservableChatSession', function () {
 			$forkChatSession: sinon.stub().resolves(undefined),
 			$resolveChatSessionItem: sinon.stub().resolves(undefined),
 			$provideChatSessionInputState: sinon.stub().resolves(undefined),
+			$disposeChatSessionInputState: sinon.stub(),
 		};
 	});
 
@@ -539,6 +540,7 @@ suite('MainThreadChatSessions', function () {
 			$forkChatSession: sinon.stub().resolves(undefined),
 			$resolveChatSessionItem: sinon.stub().resolves(undefined),
 			$provideChatSessionInputState: sinon.stub().resolves(undefined),
+			$disposeChatSessionInputState: sinon.stub(),
 		};
 
 		const extHostContext = new class implements IExtHostContext {
@@ -1018,6 +1020,14 @@ suite('MainThreadChatSessions', function () {
 		mainThread.$unregisterChatSessionItemController(controllerHandle);
 	});
 
+	test('disposes the input state of a new session when its chat is closed', function () {
+		mainThread.$registerChatSessionItemController(3, 'test-session-type', false);
+
+		const newSession = URI.parse('test-session-type:/untitled-1');
+		(instantiationService.get(IChatService) as MockChatService).fireDidDisposeSession([URI.parse('other-type:/untitled-1'), URI.parse('test-session-type:/existing'), newSession], 'disposed');
+		assert.deepStrictEqual(asSinonMethodStub(proxy.$disposeChatSessionInputState).args, [[3, newSession]]);
+	});
+
 	test('resolveChatSessionItem invokes proxy and updates item', async function () {
 		const sessionScheme = 'test-session-type';
 		const controllerHandle = 0;
@@ -1335,5 +1345,26 @@ suite('ExtHostChatSessions', function () {
 		assert.strictEqual(result.resource.toString(), `${sessionScheme}:/forked-by-session`);
 		assert.strictEqual(result.label, 'Forked by Session');
 		await extHostChatSessions.$disposeChatSessionContent(0, sessionResource);
+	});
+
+	test('disposes the input state of a new session when the session is disposed', async function () {
+		const sessionScheme = 'test-session-type';
+		const sessionResources = ['untitled-1', 'untitled-2'].map(path => URI.parse(`${sessionScheme}:/${path}`));
+		const controller = disposables.add(extHostChatSessions.createChatSessionItemController(nullExtensionDescription, sessionScheme, async () => { }));
+		const disposed: number[] = [];
+		let created = 0;
+		controller.getChatSessionInputState = () => {
+			const index = ++created;
+			const inputState = controller.createChatSessionInputState([]);
+			disposables.add(inputState.onDidDispose(() => disposed.push(index)));
+			return inputState;
+		};
+		for (const sessionResource of sessionResources) {
+			await extHostChatSessions.$provideChatSessionInputState(0, sessionResource, CancellationToken.None);
+		}
+
+		const disposedBefore = [...disposed];
+		extHostChatSessions.$disposeChatSessionInputState(0, sessionResources[0]);
+		assert.deepStrictEqual({ created, disposedBefore, disposed }, { created: 2, disposedBefore: [], disposed: [1] });
 	});
 });
