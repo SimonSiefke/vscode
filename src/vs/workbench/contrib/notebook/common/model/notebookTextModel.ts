@@ -467,6 +467,7 @@ export class NotebookTextModel extends Disposable implements INotebookTextModel 
 		const executingCellHandles = executions.filter(exe => exe.state === NotebookCellExecutionState.Executing).map(exe => exe.cellHandle);
 		this.traceLifecycle(`reset cells=${this.cells.length}->${cells.length} executing=[${executingCellHandles}]`);
 		const edits = NotebookTextModel.computeEdits(this, cells, executingCellHandles);
+		const oldCells = this._cells;
 
 		this.applyEdits(
 			[
@@ -478,6 +479,17 @@ export class NotebookTextModel extends Disposable implements INotebookTextModel 
 			undefined,
 			false
 		);
+
+		// Replaced cells can only be used again by undo or redo
+		const { past, future } = this._undoService.getElements(this.uri);
+		if (past.length === 0 && future.length === 0) {
+			const newCells = new Set(this._cells);
+			for (const cell of oldCells) {
+				if (!newCells.has(cell)) {
+					this._store.delete(cell);
+				}
+			}
+		}
 	}
 
 	createSnapshot(options: INotebookSnapshotOptions): NotebookData {

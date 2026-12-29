@@ -1449,6 +1449,27 @@ suite('NotebookTextModel', () => {
 		});
 	});
 
+	for (const canUndo of [false, true]) {
+		test(`reload ${canUndo ? 'keeps replaced cells that undo or redo can use' : 'disposes replaced cells'}`, async function () {
+			await withTestNotebook([['var a = 1;', 'javascript', CellKind.Code, [], {}]], editor => {
+				const model = editor.textModel;
+				const createCell = (source: string) => ({ source, language: 'javascript', cellKind: CellKind.Code, mime: undefined, outputs: [] });
+				model.applyEdits([{ editType: CellEditType.Replace, index: 1, count: 0, cells: [createCell('var b = 1;')] }], true, undefined, () => undefined, undefined, canUndo);
+				const oldCells = model.cells.slice();
+				model.reset([createCell('var a = 1;'), createCell('var b = 2;')], {}, model.transientOptions);
+
+				// The text of a disposed cell is empty
+				assert.deepStrictEqual({
+					oldCells: oldCells.map(cell => cell.getValue()),
+					cells: model.cells.map(cell => cell.getValue())
+				}, {
+					oldCells: ['var a = 1;', canUndo ? 'var b = 1;' : ''],
+					cells: ['var a = 1;', 'var b = 2;']
+				});
+			});
+		});
+	}
+
 	test('computeEdits output items changed', async function () {
 		await withTestNotebook([
 			['var a = 1;', 'javascript', CellKind.Code, [{

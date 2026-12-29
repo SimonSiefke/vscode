@@ -6,7 +6,6 @@
 import assert from 'assert';
 import { DeferredPromise } from '../../../../../base/common/async.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
-import { Emitter } from '../../../../../base/common/event.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { mock } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -32,7 +31,6 @@ suite('Notebook cell language detection lifetime', () => {
 	let detections: number;
 	let detectionResult: Promise<string>;
 	let configuration: TestConfigurationService;
-	let onWillRemoveNotebookDocument: Emitter<NotebookTextModel>;
 
 	setup(() => {
 		instantiationService = setupInstantiationService(disposables);
@@ -40,9 +38,7 @@ suite('Notebook cell language detection lifetime', () => {
 		disposables.add(configuration.onDidChangeConfigurationEmitter);
 		instantiationService.stub(IConfigurationService, configuration);
 		instantiationService.stub(IKeybindingService, new MockKeybindingService());
-		onWillRemoveNotebookDocument = disposables.add(new Emitter<NotebookTextModel>());
 		instantiationService.stub(INotebookService, new class extends mock<INotebookService>() {
-			override onWillRemoveNotebookDocument = onWillRemoveNotebookDocument.event;
 			override getNotebookTextModel(): NotebookTextModel { return notebook; }
 		});
 		instantiationService.stub(INotebookKernelService, new class extends mock<INotebookKernelService>() {
@@ -55,7 +51,7 @@ suite('Notebook cell language detection lifetime', () => {
 		instantiationService.stub(ILanguageDetectionService, new class extends mock<ILanguageDetectionService>() {
 			override async detectLanguage(): Promise<string> { detections++; return detectionResult; }
 		});
-		provider = disposables.add(instantiationService.createInstance(CellStatusBarLanguageDetectionProvider));
+		provider = instantiationService.createInstance(CellStatusBarLanguageDetectionProvider);
 	});
 
 	function openNotebook(path = 'language'): NotebookTextModel {
@@ -67,21 +63,12 @@ suite('Notebook cell language detection lifetime', () => {
 		return model;
 	}
 
-	function closeNotebook(model: NotebookTextModel): void {
-		onWillRemoveNotebookDocument.fire(model);
-		model.dispose();
-	}
-
-	function cacheSize(): number {
-		return (provider as unknown as { cache: { size: number } }).cache.size;
-	}
-
 	test('reopening the same URI does not reuse a closed cell language hint', async () => {
 		const first = openNotebook();
 		await provider.provideCellStatusBarItems(first.uri, 0, CancellationToken.None);
 		first.cells[0].textModel!.setValue('print(42)');
 		const detected = await provider.provideCellStatusBarItems(first.uri, 0, CancellationToken.None);
-		closeNotebook(first);
+		first.dispose();
 		const second = openNotebook();
 		const reopened = await provider.provideCellStatusBarItems(second.uri, 0, CancellationToken.None);
 		assert.deepStrictEqual([detected?.items.length, reopened?.items.length, detections], [1, 0, 1]);
@@ -93,23 +80,8 @@ suite('Notebook cell language detection lifetime', () => {
 		first.cells[0].textModel!.setValue('print(42)');
 		const detected = await provider.provideCellStatusBarItems(first.uri, 0, CancellationToken.None);
 		const second = openNotebook();
-		const sizeBeforeReplacement = cacheSize();
 		const replaced = await provider.provideCellStatusBarItems(second.uri, 0, CancellationToken.None);
-		assert.deepStrictEqual([first.cells[0].uri.toString() === second.cells[0].uri.toString(), sizeBeforeReplacement, cacheSize(), detected?.items.length, replaced?.items.length, detections], [true, 1, 1, 1, 0, 1]);
-	});
-
-	test('closing a notebook evicts its cached cells', async () => {
-		const first = openNotebook();
-		first.cells[0].textModel!.setValue('print(42)');
-		await provider.provideCellStatusBarItems(first.uri, 0, CancellationToken.None);
-		const other = openNotebook('other');
-		await provider.provideCellStatusBarItems(other.uri, 0, CancellationToken.None);
-		const firstCellUri = first.cells[0].uri;
-		const otherCellUri = other.cells[0].uri;
-		const cache = (provider as unknown as { cache: { size: number; has(uri: URI): boolean } }).cache;
-		const sizeBeforeClose = cache.size;
-		closeNotebook(first);
-		assert.deepStrictEqual([sizeBeforeClose, cache.size, cache.has(firstCellUri), cache.has(otherCellUri)], [2, 1, false, true]);
+		assert.deepStrictEqual([first.cells[0].uri.toString() === second.cells[0].uri.toString(), detected?.items.length, replaced?.items.length, detections], [true, 1, 0, 1]);
 	});
 
 	test('unchanged live cells reuse their detected language', async () => {
@@ -143,7 +115,7 @@ suite('Notebook cell language detection lifetime', () => {
 		const first = openNotebook();
 		first.cells[0].textModel!.setValue('print(42)');
 		const request = provider.provideCellStatusBarItems(first.uri, 0, CancellationToken.None);
-		closeNotebook(first);
+		first.dispose();
 		const second = openNotebook();
 		await provider.provideCellStatusBarItems(second.uri, 0, CancellationToken.None);
 		await pending.complete('python');
