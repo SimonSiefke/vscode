@@ -1010,6 +1010,7 @@ export class TestEditorGroupsService implements IEditorGroupsService {
 
 	readonly mainPart = this;
 	readonly activeModalEditorPart: IModalEditorPart | undefined = undefined;
+	getModalEditorPart(windowId: number): IModalEditorPart | undefined { return this.activeModalEditorPart?.windowId === windowId ? this.activeModalEditorPart : undefined; }
 	registerEditorPart(part: any): IDisposable { return Disposable.None; }
 	createAuxiliaryEditorPart(): Promise<IAuxiliaryEditorPart> { throw new Error('Method not implemented.'); }
 	createEditorPart(): IContentPart { throw new Error('Method not implemented.'); }
@@ -1747,6 +1748,7 @@ export class TestEditorPart extends MainEditorPart implements IEditorGroupsServi
 	readonly mainPart = this;
 	readonly parts: readonly IEditorPart[] = [this];
 	readonly activeModalEditorPart: IModalEditorPart | undefined = undefined;
+	getModalEditorPart(windowId: number): IModalEditorPart | undefined { return this.activeModalEditorPart?.windowId === windowId ? this.activeModalEditorPart : undefined; }
 
 	readonly onDidCreateAuxiliaryEditorPart: Event<IAuxiliaryEditorPart> = Event.None;
 
