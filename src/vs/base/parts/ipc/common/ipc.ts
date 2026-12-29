@@ -210,6 +210,7 @@ export interface IRoutingChannelClient<TContext = string> {
 }
 
 interface IReader {
+	readUInt8(): number;
 	read(bytes: number): VSBuffer;
 }
 
@@ -218,17 +219,13 @@ interface IWriter {
 }
 
 
-function readByte(reader: IReader): number {
-	return reader instanceof BufferReader ? reader.readUInt8() : reader.read(1).readUInt8(0);
-}
-
 /**
  * @see https://en.wikipedia.org/wiki/Variable-length_quantity
  */
 function readIntVQL(reader: IReader) {
 	let value = 0;
 	for (let n = 0; ; n += 7) {
-		const next = readByte(reader);
+		const next = reader.readUInt8();
 		value |= (next & 0b01111111) << n;
 		if (!(next & 0b10000000)) {
 			return value;
@@ -383,7 +380,7 @@ export function serialize(writer: IWriter, data: any): void {
 }
 
 export function deserialize(reader: IReader): any {
-	const type = readByte(reader);
+	const type = reader.readUInt8();
 
 	switch (type) {
 		case DataType.Undefined: return undefined;

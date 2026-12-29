@@ -1158,13 +1158,16 @@ suite('Base IPC', function () {
 			assert.strictEqual(reader.read(1).byteLength, 0);
 		});
 
-		test('deserialization retains the generic reader fallback', () => {
+		test('deserialization supports readers other than BufferReader', () => {
 			const input = [201, 255, 'request', { enabled: true }, VSBuffer.fromString('bytes')];
 			const writer = new BufferWriter();
 			serialize(writer, input);
 			const source = new BufferReader(writer.buffer);
 			let reads = 0;
-			const reader = { read: (size: number) => { reads++; return source.read(size); } };
+			const reader = {
+				readUInt8: () => { reads++; return source.readUInt8(); },
+				read: (size: number) => { reads++; return source.read(size); }
+			};
 			assert.deepStrictEqual(deserialize(reader), input);
 			assert.ok(reads > 0);
 			assert.strictEqual(source.read(1).byteLength, 0);
@@ -1184,6 +1187,22 @@ suite('Base IPC', function () {
 			const writer = new BufferWriter();
 			serialize(writer, input);
 			assert.deepStrictEqual(deserialize(new BufferReader(writer.buffer)), input);
+		});
+
+		test('decodes tags and variable-length integers without slicing the buffer', () => {
+			const input = [undefined, [0, 127, 128, 16384, -1], VSBuffer.fromByteArray([42]), 255];
+			const writer = store.add(new BufferWriter());
+			serialize(writer, input);
+
+			let slices = 0;
+			const reader = new class extends BufferReader {
+				override read(bytes: number): VSBuffer {
+					slices++;
+					return super.read(bytes);
+				}
+			}(writer.buffer);
+
+			assert.deepStrictEqual({ value: deserialize(reader), slices }, { value: input, slices: 1 });
 		});
 
 		test('round trips Uint8Array values over buffer protocols', () => {
