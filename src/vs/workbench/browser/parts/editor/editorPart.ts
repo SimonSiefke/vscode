@@ -1707,52 +1707,93 @@ export class EditorPart extends Part<IEditorPartMemento> implements IEditorPart,
 	}
 
 	private async doApplyState(state: IEditorPartUIState, options?: IEditorGroupViewOptions, closeContext?: EditorCloseContext): Promise<void> {
-		const survivors = await this.doPrepareApplyState(closeContext);
+		const retainedByGroup = await this.doPrepareApplyState(closeContext);
+		const retainedEditors = new Set(Array.from(retainedByGroup.values()).flat());
 
-		// Pause add/remove events for groups during the duration of applying the state
-		// This ensures that we can do this transition atomically with the new state
-		// being ready when the events are fired. This is important because usually there
-		// is never the state where no groups are present, but for this transition we
-		// need to temporarily dispose all groups to restore the new set.
-
-		this._onDidAddGroup.pause();
-		this._onDidRemoveGroup.pause();
-
-		this.disposeGroups();
-
-		// MRU
-		this.mostRecentActiveGroups = state.mostRecentActiveGroups;
-
-		// Grid Widget
+		const references = new DisposableStore();
 		try {
-			this.doApplyGridState(state.serializedGrid, state.activeGroup, undefined, options);
-		} finally {
-			// It is very important to keep this order: first resume the events for
-			// removed groups and then for added groups. Many listeners may store
-			// groups in sets by their identifier and groups can have the same
-			// identifier before and after.
-			this._onDidRemoveGroup.resume();
-			this._onDidAddGroup.resume();
-		}
+			for (const editor of retainedEditors) {
+				references.add(editor.acquire());
+			}
 
-		await this.restoreSurvivors(survivors);
+			// Pause add/remove events for groups during the duration of applying the state
+			// This ensures that we can do this transition atomically with the new state
+			// being ready when the events are fired. This is important because usually there
+			// is never the state where no groups are present, but for this transition we
+			// need to temporarily dispose all groups to restore the new set.
+
+			this._onDidAddGroup.pause();
+			this._onDidRemoveGroup.pause();
+
+			this.disposeGroups();
+
+			// MRU
+			this.mostRecentActiveGroups = state.mostRecentActiveGroups;
+
+			// Grid Widget
+			let restoreFailure: { error: unknown } | undefined;
+			try {
+				this.doApplyGridState(state.serializedGrid, state.activeGroup, undefined, {
+					...options,
+					resolveRestoredEditor: (groupId, editor) => {
+						const editorFromGroup = retainedByGroup.get(groupId)?.find(candidate => editor.matches(candidate));
+						if (editorFromGroup) {
+							return editorFromGroup;
+						}
+
+						const matches = Array.from(retainedEditors).filter(candidate => editor.matches(candidate));
+						return matches.length === 1 ? matches[0] : editor;
+					}
+				});
+			} catch (error) {
+				restoreFailure = { error };
+
+				// Discard partially restored groups and give the preserved dirty
+				// editors a live group before releasing their temporary references.
+				this.disposeGroups();
+				const initialGroup = this.doCreateGroupView();
+				this.doSetGridWidget(new SerializableGrid(initialGroup));
+				this.doSetGroupActive(initialGroup);
+				if (this._contentDimension) {
+					this.doLayout(this._contentDimension);
+				}
+				this.updateContainer();
+				this._onDidAddGroup.fire(initialGroup);
+				this.notifyGroupIndexChange();
+			} finally {
+				// It is very important to keep this order: first resume the events for
+				// removed groups and then for added groups. Many listeners may store
+				// groups in sets by their identifier and groups can have the same
+				// identifier before and after.
+				this._onDidRemoveGroup.resume();
+				this._onDidAddGroup.resume();
+			}
+
+			await this.restoreSurvivors(retainedEditors);
+
+			if (restoreFailure) {
+				throw restoreFailure.error;
+			}
+		} finally {
+			references.dispose();
+		}
 	}
 
 	/**
-	 * Every editor that survived the closing pass is either opened again or, when the applied
-	 * state restored an equal editor for it that took over its document, disposed. The disposed
-	 * groups do not dispose their editors, so a survivor that ends up in no group must not be
-	 * forgotten.
+	 * Every editor that survived the closing pass and that no restored group adopted is either
+	 * opened again or, when the applied state restored an equal editor for it that took over its
+	 * document, disposed. The caller holds references to the survivors until then.
 	 */
-	private async restoreSurvivors(survivors: readonly EditorInput[]): Promise<void> {
+	private async restoreSurvivors(survivors: ReadonlySet<EditorInput>): Promise<void> {
 		const editorsToOpen: EditorInput[] = [];
-		for (const survivor of new Set(survivors)) {
+		for (const survivor of survivors) {
 			if (this.isOpened(survivor)) {
 				continue;
 			}
 
 			const equal = this.findOpenedEqualEditor(survivor);
-			if (!equal) {
+			if (!equal || survivors.has(equal.editor)) {
+				// An equal survivor has its own unsaved changes, so it does not stand in for this one
 				editorsToOpen.push(survivor);
 				continue;
 			}
@@ -1770,9 +1811,13 @@ export class EditorPart extends Part<IEditorPartMemento> implements IEditorPart,
 			}
 		}
 
-		await this.activeGroup.openEditors(editorsToOpen.map(editor => ({
-			editor, options: { pinned: true, preserveFocus: true, inactive: true }
-		})));
+		for (const editor of editorsToOpen) {
+			// A group shows only one of two equal editors
+			const group = this.activeGroup.contains(editor)
+				? this.groups.find(group => !group.contains(editor)) ?? this.addGroup(this.activeGroup, GroupDirection.RIGHT)
+				: this.activeGroup;
+			await group.openEditor(editor, { pinned: true, preserveFocus: true, inactive: true });
+		}
 	}
 
 	/**
@@ -1829,9 +1874,9 @@ export class EditorPart extends Part<IEditorPartMemento> implements IEditorPart,
 	}
 
 	/**
-	 * Returns the editors that survived, read before their groups get disposed.
+	 * Returns the editors that survived by group, read before their groups get disposed.
 	 */
-	private async doPrepareApplyState(closeContext?: EditorCloseContext): Promise<EditorInput[]> {
+	private async doPrepareApplyState(closeContext?: EditorCloseContext): Promise<Map<GroupIdentifier, readonly EditorInput[]>> {
 
 		// Before disposing groups, try to close as many editors as
 		// possible, but skip over those that would trigger a dialog
@@ -1843,7 +1888,7 @@ export class EditorPart extends Part<IEditorPartMemento> implements IEditorPart,
 			await group.closeAllEditors({ excludeConfirming: true, force: true, context: closeContext });
 		}
 
-		return groups.flatMap(group => group.editors);
+		return new Map(groups.map(group => [group.id, group.editors]));
 	}
 
 	private doApplyGridState(gridState: ISerializedGrid, activeGroupId: GroupIdentifier, editorGroupViewsToReuse?: IEditorGroupView[], options?: IEditorGroupViewOptions): void {
