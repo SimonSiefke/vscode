@@ -8,6 +8,7 @@ import { $, Dimension, EventHelper, EventType, ModifierKeyEmitter, addDisposable
 import { cloneGlobalStylesheets, isGlobalStylesheet } from '../../../../base/browser/domStylesheets.js';
 import { CodeWindow, ensureCodeWindow, mainWindow } from '../../../../base/browser/window.js';
 import { coalesce } from '../../../../base/common/arrays.js';
+import { assert } from '../../../../base/common/assert.js';
 import { Barrier, DeferredPromise } from '../../../../base/common/async.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
@@ -89,11 +90,11 @@ export interface BeforeAuxiliaryWindowUnloadEvent {
 	 */
 	veto(reason: string | undefined): void;
 
-	/**
-	 * Prevents the window from closing without telling the user, for a component that asks the
-	 * user itself, for example whether to discard changes, and closes the window afterwards.
-	 */
-	vetoSilently(): void;
+	/** Asks a hosted component to close before the window owner proceeds. Returning false cancels the request. */
+	confirm(confirm: () => Promise<boolean>): void;
+
+	/** Lets the window owner handle closing the window itself, after all hosted components have agreed. */
+	handleClose(close: () => void): void;
 }
 
 export interface IAuxiliaryWindow extends IDisposable {
@@ -199,17 +200,26 @@ export class AuxiliaryWindow extends BaseWindow implements IAuxiliaryWindow {
 		}
 	}
 
+	private confirmingClose = false;
+
 	private handleBeforeUnload(e: BeforeUnloadEvent): void {
-
-		const { veto, silentVeto } = this.getCloseVeto();
-		if (veto || silentVeto) {
+		if (this.confirmingClose) {
 			this.closeResult?.complete(false);
-			if (veto) {
-				this.handleVetoBeforeClose(e, veto);
-			} else {
-				this.preventUnload(e);
-			}
+			this.preventUnload(e);
+			return;
+		}
 
+		const { veto, confirmations, closeHandler } = this.getCloseRequest();
+		if (veto) {
+			this.closeResult?.complete(false);
+			this.handleVetoBeforeClose(e, veto);
+
+			return;
+		}
+		if (confirmations.length || closeHandler) {
+			this.closeResult?.complete(false);
+			this.preventUnload(e);
+			this.confirmAndClose(confirmations, closeHandler).catch(onUnexpectedError);
 			return;
 		}
 
@@ -219,20 +229,21 @@ export class AuxiliaryWindow extends BaseWindow implements IAuxiliaryWindow {
 		}
 	}
 
-	private getCloseVeto(): { veto: string | undefined; silentVeto: boolean } {
+	private getCloseRequest(): { veto: string | undefined; confirmations: (() => Promise<boolean>)[]; closeHandler: (() => void) | undefined } {
 		let veto: string | undefined;
-		let silentVeto = false;
+		const confirmations: (() => Promise<boolean>)[] = [];
+		const closeHandlers: (() => void)[] = [];
 		this._onBeforeUnload.fire({
 			veto(reason) {
 				if (reason) {
 					veto = reason;
 				}
 			},
-			vetoSilently() {
-				silentVeto = true;
-			}
+			confirm: confirm => confirmations.push(confirm),
+			handleClose: handler => closeHandlers.push(handler)
 		});
-		return { veto, silentVeto };
+		assert(closeHandlers.length <= 1, 'Only the auxiliary window owner can handle closing the window');
+		return { veto, confirmations, closeHandler: closeHandlers[0] };
 	}
 
 	private shouldConfirmBeforeClose(): boolean {
@@ -240,29 +251,61 @@ export class AuxiliaryWindow extends BaseWindow implements IAuxiliaryWindow {
 		return setting === 'always' || (setting === 'keyboardOnly' && ModifierKeyEmitter.getInstance().isModifierPressed);
 	}
 
-	async confirmClose(): Promise<boolean> {
-		let { veto, silentVeto } = this.getCloseVeto();
-		if (veto || silentVeto) {
-			if (veto) {
-				await this.showCloseVeto(veto);
+	private async confirmAndClose(confirmations: (() => Promise<boolean>)[], close = () => this.window.close()): Promise<void> {
+		if (await this.runConfirmations(confirmations)) {
+			close();
+		}
+	}
+
+	/** Asks the hosted components to close. Returns false if one of them canceled or the window is gone. */
+	private async runConfirmations(confirmations: (() => Promise<boolean>)[]): Promise<boolean> {
+		this.confirmingClose = true;
+		try {
+			for (const confirm of confirmations) {
+				if (!await confirm() || this._store.isDisposed) {
+					return false;
+				}
 			}
+		} finally {
+			this.confirmingClose = false;
+		}
+		return true;
+	}
+
+	async confirmClose(): Promise<boolean> {
+		if (this.confirmingClose) {
+			return false;
+		}
+
+		const { veto, confirmations, closeHandler } = this.getCloseRequest();
+		if (veto) {
+			await this.showCloseVeto(veto);
+			return false;
+		}
+		if (closeHandler) {
+			// The window owner closes the window itself.
+			await this.confirmAndClose(confirmations, closeHandler);
+			return false;
+		}
+		if (!await this.runConfirmations(confirmations)) {
 			return false;
 		}
 
 		if (this.shouldConfirmBeforeClose() && !await this.instantiationService.invokeFunction(accessor => BaseWindow.confirmOnShutdown(accessor, ShutdownReason.CLOSE))) {
 			return false;
 		}
-
-		// Editors can change while the confirmation dialog is open.
-		({ veto, silentVeto } = this.getCloseVeto());
-		if (veto || silentVeto) {
-			if (veto) {
-				await this.showCloseVeto(veto);
-			}
+		if (this._store.isDisposed) {
 			return false;
 		}
 
-		return !this._store.isDisposed;
+		// Editors can change while a confirmation is pending.
+		const current = this.getCloseRequest();
+		if (current.veto) {
+			await this.showCloseVeto(current.veto);
+			return false;
+		}
+
+		return !current.confirmations.length && !current.closeHandler;
 	}
 
 	protected async showCloseVeto(reason: string): Promise<void> { }

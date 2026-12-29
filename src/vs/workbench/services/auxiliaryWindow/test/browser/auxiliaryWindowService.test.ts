@@ -54,10 +54,10 @@ suite('AuxiliaryWindow', () => {
 		};
 	}
 
-	test('silent veto skips the normal preflight confirmation dialog', async () => {
+	test('close handler skips the normal preflight confirmation dialog', async () => {
 		const { window, dialogOpened, dialogResult } = createWindow();
 		await dialogResult.complete({ confirmed: true });
-		disposables.add(window.onBeforeUnload(event => event.vetoSilently()));
+		disposables.add(window.onBeforeUnload(event => event.handleClose(() => { })));
 
 		assert.deepStrictEqual({
 			confirmed: await window.confirmClose(),
@@ -65,11 +65,11 @@ suite('AuxiliaryWindow', () => {
 		}, { confirmed: false, openedDialog: false });
 	});
 
-	test('silent veto after preflight reports a canceled unload from close', async () => {
+	test('close handler after preflight reports a canceled unload from close', async () => {
 		const { target, window, dialogResult } = createWindow();
 		await dialogResult.complete({ confirmed: true });
 		assert.strictEqual(await window.confirmClose(), true);
-		disposables.add(window.onBeforeUnload(event => event.vetoSilently()));
+		disposables.add(window.onBeforeUnload(event => event.handleClose(() => { })));
 
 		const event = new target.Event('beforeunload', { cancelable: true });
 		let unloadCount = 0;
@@ -89,11 +89,11 @@ suite('AuxiliaryWindow', () => {
 		}
 	});
 
-	test('silent veto installed during confirmation cancels the close', async () => {
+	test('close handler installed during confirmation cancels the close', async () => {
 		const { window, dialogOpened, dialogResult } = createWindow();
 		const confirmed = window.confirmClose();
 		await dialogOpened.p;
-		disposables.add(window.onBeforeUnload(event => event.vetoSilently()));
+		disposables.add(window.onBeforeUnload(event => event.handleClose(() => { })));
 		await dialogResult.complete({ confirmed: true });
 
 		assert.strictEqual(await confirmed, false);
