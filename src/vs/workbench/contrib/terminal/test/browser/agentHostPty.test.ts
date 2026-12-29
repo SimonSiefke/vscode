@@ -549,6 +549,48 @@ suite('AgentHostPty', () => {
 		});
 	});
 
+	test('attaching to a terminal that already exited replays its content and exits', async () => {
+		const conn = new MockAgentConnection({
+			content: [{ type: 'unclassified', value: 'bye' }],
+			lifecycle: { status: TerminalLifecycleStatus.Exited, exitCode: 1 },
+		});
+		disposables.add(conn);
+		const pty = disposables.add(new TestAgentHostPty(1, conn, terminalUri, { attachOnly: true }, logService));
+		const events: unknown[] = [];
+		disposables.add(pty.onProcessData(e => events.push(typeof e === 'string' ? e : e.data)));
+		disposables.add(pty.onProcessExit!(e => events.push({ exitCode: e })));
+
+		await pty.start();
+		await Promise.resolve();
+
+		assert.deepStrictEqual({ events, disposeCount: pty.disposeCount, disposedSubscriptions: conn.disposedSubscriptions, disposedTerminals: conn.disposedTerminals }, {
+			events: ['bye', { exitCode: undefined }],
+			disposeCount: 1,
+			disposedSubscriptions: 1,
+			disposedTerminals: [],
+		});
+	});
+
+	test('reconnecting to a terminal that exited meanwhile exits', async () => {
+		const conn1 = new MockAgentConnection();
+		disposables.add(conn1);
+		const pty = disposables.add(new TestAgentHostPty(1, conn1, terminalUri, undefined, logService));
+		const exitCodes: (number | undefined)[] = [];
+		disposables.add(pty.onProcessExit!(e => exitCodes.push(e)));
+		await pty.start();
+
+		const conn2 = new MockAgentConnection({ lifecycle: { status: TerminalLifecycleStatus.Exited, exitCode: 3 } });
+		disposables.add(conn2);
+		await pty.reconnect(conn2);
+		await Promise.resolve();
+
+		assert.deepStrictEqual({ exitCodes, disposeCount: pty.disposeCount, disposedSubscriptions: conn2.disposedSubscriptions }, {
+			exitCodes: [3],
+			disposeCount: 1,
+			disposedSubscriptions: 1,
+		});
+	});
+
 	test('terminal/cwdChanged updates cwd property', async () => {
 		const conn = new MockAgentConnection();
 		disposables.add(conn);

@@ -12,7 +12,7 @@ import { URI } from '../../../../base/common/uri.js';
 import { IProcessPropertyMap, ITerminalChildProcess, ITerminalLaunchError, ITerminalLaunchResult, ITerminalLogService, ProcessPropertyType } from '../../../../platform/terminal/common/terminal.js';
 import { IAgentConnection } from '../../../../platform/agentHost/common/agentService.js';
 import { ActionType, ActionEnvelope } from '../../../../platform/agentHost/common/state/sessionActions.js';
-import { TerminalClaimKind, type TerminalContentPart, type TerminalState } from '../../../../platform/agentHost/common/state/protocol/state.js';
+import { TerminalClaimKind, TerminalLifecycleStatus, type TerminalContentPart, type TerminalState } from '../../../../platform/agentHost/common/state/protocol/state.js';
 import { IAgentSubscription } from '../../../../platform/agentHost/common/state/agentSubscription.js';
 import { StateComponents } from '../../../../platform/agentHost/common/state/sessionState.js';
 import { BasePty } from '../common/basePty.js';
@@ -261,6 +261,12 @@ export class AgentHostPty extends BasePty implements ITerminalChildProcess {
 			store.add(subscription.onDidApplyAction(envelope => {
 				this._handleAction(envelope);
 			}));
+
+			// 8. A terminal that already exited does not report its exit again.
+			// Attaching late is not a failed launch, so leave out the exit code.
+			if (state.lifecycle.status === TerminalLifecycleStatus.Exited) {
+				this._exitAndDispose(this._options?.attachOnly ? undefined : state.lifecycle.exitCode);
+			}
 
 			return undefined;
 		} catch (err) {
@@ -635,6 +641,11 @@ export class AgentHostPty extends BasePty implements ITerminalChildProcess {
 			subscriptionStore.add(subscription.onDidApplyAction(envelope => {
 				this._handleAction(envelope);
 			}));
+
+			// The terminal can exit while the connection is lost
+			if (state.lifecycle.status === TerminalLifecycleStatus.Exited) {
+				this._exitAndDispose(state.lifecycle.exitCode);
+			}
 
 			return true;
 		} catch (err) {
