@@ -69,6 +69,22 @@ suite('ToolBar', () => {
 		container.remove();
 	});
 
+	for (const replacement of ['empty', 'dispose'] as const) {
+		test(`releases secondary menu actions on ${replacement}`, () => {
+			const toolbar = store.add(new ToolBar(container, contextMenuProvider));
+			const secondary = store.add(new Action('secondary', 'Secondary'));
+			toolbar.setActions([], [secondary]);
+			const overflow = toolbar.getItemAction(0) as ToggleMenuAction;
+			assert.deepStrictEqual(overflow.menuActions, [secondary]);
+			if (replacement === 'dispose') {
+				toolbar.dispose();
+			} else {
+				toolbar.setActions([]);
+			}
+			assert.deepStrictEqual(overflow.menuActions, []);
+		});
+	}
+
 	test('can opt in to skipping disabled actions during keyboard navigation', () => {
 		const results = [false, true].map(focusOnlyEnabledItems => {
 			const toolbar = store.add(new ToolBar(container, contextMenuProvider, { focusOnlyEnabledItems }));
