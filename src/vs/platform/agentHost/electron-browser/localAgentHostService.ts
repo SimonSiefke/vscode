@@ -9,10 +9,11 @@ import type { IAgentDecisionsRequest, IAgentDecisionsResult } from '../common/ag
 import { Emitter, Event, Relay } from '../../../base/common/event.js';
 import { Disposable, DisposableStore, IDisposable, IReference, MutableDisposable, toDisposable } from '../../../base/common/lifecycle.js';
 import { equals } from '../../../base/common/objects.js';
-import { autorun, constObservable, derived, IObservable, ISettableObservable, observableValue, observableFromEvent } from '../../../base/common/observable.js';
+import { autorun, constObservable, derived, IObservable, ISettableObservable, observableValue, observableFromEvent, runOnChange } from '../../../base/common/observable.js';
 import { toErrorMessage } from '../../../base/common/errorMessage.js';
 import { mark } from '../../../base/common/performance.js';
 import { StopWatch } from '../../../base/common/stopwatch.js';
+import { assertType } from '../../../base/common/types.js';
 import { Schemas } from '../../../base/common/network.js';
 import { URI } from '../../../base/common/uri.js';
 import { ArtifactIntegrationRequest, ArtifactIntegrationUpdate, IArtifactIntegrationTransport } from '../../artifactIntegrations/common/artifactIntegrationProtocol.js';
@@ -45,7 +46,7 @@ import { identityAgentHostResourceUriMapper } from '../common/agentHostUri.js';
 import { supportsAgentHostPluginManagement, supportsAgentHostCatalogManagement } from '../common/meta/agentHostCustomizationManagementMeta.js';
 import type { OtlpExportLogsParams } from '../common/state/protocol/channels-otlp/notifications.js';
 import { AgentHostStartupTelemetry } from '../common/agentHostStartupTelemetry.js';
-import { reviveConnectionDiagnosticError } from '../common/connectionDiagnostics.js';
+import { getConnectionDiagnosticError, reviveConnectionDiagnosticError } from '../common/connectionDiagnostics.js';
 import type { IAgentHostMcpAuthenticationRequest } from '../common/agentHostExtensionProtocol.js';
 import type { IAgentHostDevTunnelStatus } from '../common/meta/agentHostDevTunnelMeta.js';
 import type { IAgentHostSavedChat, IAgentHostSavedChatContinuation, IAgentHostSavedChatContinuationResult } from '../common/agentHostSavedChat.js';
@@ -56,10 +57,12 @@ import type { IChatUserInteractionTiming } from '../../otel/common/chatUserInter
 import {
 	AgentHostAhpJsonlLoggingSettingId,
 	type AgentHostDebugLogsArtifactKind,
+	AgentHostGetMissionControlEnvironmentIdIpcChannel,
 	AgentHostIpcChannels,
 	AgentHostOTelPolicyIpcChannel,
 	AgentHostRestartIpcChannel,
 	AgentHostWillRestartIpcChannel,
+	AgentHostWithdrawMissionControlIpcChannel,
 	type AgentCanvasDefinitionSnapshot,
 	type IAgentCanvasCloseRequest,
 	type IAgentCanvasOpenRequest,
@@ -302,7 +305,7 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	constructor(
 		private readonly _clientInfo: Implementation,
 		private readonly _otelPolicyReadiness: IAgentHostOTelPolicyReadiness,
-		private readonly _sendOTelPolicy: (policy: IAgentHostOTelSettings, ready: boolean) => void = (policy, ready) => ipcRenderer.send(AgentHostOTelPolicyIpcChannel, policy, ready),
+		private readonly _ipcRenderer: typeof ipcRenderer = ipcRenderer,
 		@ILogService private readonly _logService: ILogService,
 		@IAgentHostEnablementService private readonly _enablementService: IAgentHostEnablementService,
 		@IConfigurationService private readonly _configurationService: IConfigurationService,
@@ -321,16 +324,27 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 			}))
 			: undefined;
 
+		this._register(runOnChange(this._enablementService.enabled, enabled => {
+			if (enabled) {
+				this._protocolClient?.reconnectFromClosed();
+			} else {
+				this._protocolClient?.disconnect();
+			}
+		}));
+
 		// The main process tears the agent host down before restarting it; drop the
 		// current transport eagerly so the protocol client reconnects instead of
 		// treating the port going away as an unexpected failure.
 		const onWillRestart = () => {
+			if (!this._enablementService.enabled.get()) {
+				return;
+			}
 			if (!this._protocolClient?.reconnectFromClosed()) {
 				this._protocolClient?.notifyTransportClosed();
 			}
 		};
-		ipcRenderer.on(AgentHostWillRestartIpcChannel, onWillRestart);
-		this._register(toDisposable(() => ipcRenderer.removeListener(AgentHostWillRestartIpcChannel, onWillRestart)));
+		this._ipcRenderer.on(AgentHostWillRestartIpcChannel, onWillRestart);
+		this._register(toDisposable(() => this._ipcRenderer.removeListener(AgentHostWillRestartIpcChannel, onWillRestart)));
 		// Reading the policy inspects each OTel setting, which is costly after each change of the
 		// defaults: only read it again when the OTel settings change
 		this._register(this._configurationService.onDidChangeConfiguration(e => {
@@ -455,6 +469,8 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	}
 
 	private async _doAcquireClient(): Promise<MessagePortClient> {
+		this._throwIfDisabled();
+		const store = this._clientStore.value = new DisposableStore();
 		this._logService.info(`${LOG_PREFIX} Acquiring MessagePort to agent host...`);
 		this._forwardOTelPolicy();
 		let port: MessagePort;
@@ -466,9 +482,10 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 			}
 			throw error;
 		}
-		if (this._store.isDisposed) {
+		if (store.isDisposed || !this._enablementService.enabled.get()) {
 			port.close();
-			throw new Error('Local agent host service was disposed during connection.');
+			this._throwIfDisabled();
+			throw new Error('Local agent host connection was closed during startup.');
 		}
 		if (!this._didAcquireInitialMessagePort) {
 			this._didAcquireInitialMessagePort = true;
@@ -477,7 +494,6 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		}
 		this._logService.info(`${LOG_PREFIX} MessagePort acquired, creating client...`);
 
-		const store = new DisposableStore();
 		try {
 			const client = store.add(new MessagePortClient(port, this.clientId));
 			registerAgentHostClientChannels(
@@ -485,7 +501,6 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 				this._instantiationService,
 				this._logService,
 			);
-			this._clientStore.value = store;
 			return client;
 		} catch (error) {
 			store.dispose();
@@ -501,7 +516,7 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		}
 		this._lastForwardedOTelPolicy = policy;
 		this._lastForwardedOTelPolicyReady = ready;
-		this._sendOTelPolicy(policy, ready);
+		this._ipcRenderer.send(AgentHostOTelPolicyIpcChannel, policy, ready);
 	}
 
 	private _handleConnectionState(state: AgentHostClientState): void {
@@ -524,7 +539,9 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 			if (state === AgentHostClientState.Reconnecting) {
 				this._managementConnection.reconnecting();
 			} else {
-				this._startupTelemetry?.connectionFailed();
+				if (this._enablementService.enabled.get()) {
+					this._startupTelemetry?.connectionFailed();
+				}
 				this._managementConnection.closed(state === AgentHostClientState.Incompatible
 					? 'Local agent host protocol is incompatible.'
 					: 'Local agent host connection closed.');
@@ -698,6 +715,9 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 			const client = this._requireClient();
 			const root = client.rootState.value;
 			const session = config.session ?? newAgentHostSessionUri(config.provider, generateUuid(), client.initializeResult.get(), root instanceof Error ? undefined : root);
+			if (config.activeClient?.customizations) {
+				client.retainManagementCustomizations(config.activeClient.customizations);
+			}
 			const promise = this._getManagementService().createSessionWithExtensions({ ...config, session });
 			client.trackSessionCreate(session, promise);
 			return promise;
@@ -841,6 +861,7 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 			const store = new DisposableStore();
 			try {
 				await Event.toPromise(client.onDidChangeConnectionState, store);
+				this._throwIfDisabled();
 			} finally {
 				store.dispose();
 			}
@@ -1000,6 +1021,9 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 
 	createChat(session: URI, chat: URI, options?: IAgentCreateChatRequestOptions): Promise<void> {
 		if (options && hasChatExtensions(options)) {
+			if (options.activeClient?.customizations) {
+				this._requireClient().retainManagementCustomizations(options.activeClient.customizations);
+			}
 			return this._getManagementService().createChatWithExtensions(session, chat, options);
 		}
 		return this._requireClient().createChat(session, chat, options);
@@ -1124,7 +1148,7 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	async restartAgentHost(): Promise<void> {
 		this._throwIfDisabled();
 		this._forwardOTelPolicy();
-		ipcRenderer.send(AgentHostRestartIpcChannel);
+		this._ipcRenderer.send(AgentHostRestartIpcChannel);
 	}
 
 	private _throwIfDisabled(): void {
@@ -1148,6 +1172,14 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	}
 
 	async configureMissionControl(options: IMissionControlOptions | undefined, withdrawingAccountId?: string): Promise<void> {
+		if (!options && withdrawingAccountId && !this._enablementService.enabled.get()) {
+			const error = await this._ipcRenderer.invoke(AgentHostWithdrawMissionControlIpcChannel, withdrawingAccountId);
+			if (error !== undefined) {
+				throw reviveConnectionDiagnosticError(getConnectionDiagnosticError(error));
+			}
+			return;
+		}
+		this._throwIfDisabled();
 		const result = await this._getManagementService().configureMissionControl(options, withdrawingAccountId);
 		if (result) {
 			throw reviveConnectionDiagnosticError(result.error);
@@ -1158,7 +1190,12 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		return this._getManagementService().sealMissionControlCredential(request);
 	}
 
-	getMissionControlEnvironmentId(): Promise<string | undefined> {
+	async getMissionControlEnvironmentId(): Promise<string | undefined> {
+		if (!this._enablementService.enabled.get()) {
+			const id = await this._ipcRenderer.invoke(AgentHostGetMissionControlEnvironmentIdIpcChannel);
+			assertType(id === undefined || typeof id === 'string');
+			return id;
+		}
 		return this._getManagementService().getMissionControlEnvironmentId();
 	}
 

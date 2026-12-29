@@ -620,7 +620,7 @@ class ConfigurationInspectValue<V> implements IConfigurationValue<V> {
 		private readonly key: string,
 		private readonly overrides: IConfigurationInspectOverrides,
 		private readonly _value: V | undefined,
-		readonly overrideIdentifiers: string[] | undefined,
+		private readonly consolidatedConfiguration: ConfigurationModel,
 		private readonly defaultConfiguration: ConfigurationModel,
 		private readonly policyConfiguration: ConfigurationModel | undefined,
 		private readonly applicationConfiguration: ConfigurationModel | undefined,
@@ -636,6 +636,38 @@ class ConfigurationInspectValue<V> implements IConfigurationValue<V> {
 
 	get value(): V | undefined {
 		return freeze(this._value);
+	}
+
+	private _overrideIdentifiers: string[] | null | undefined;
+	get overrideIdentifiers(): string[] | undefined {
+		if (this._overrideIdentifiers === undefined) {
+			// Resolving a language's overrides merges its settings. Most callers only inspect a value.
+			// The overrides of each identifier, in order of first appearance
+			const overridesByIdentifier = new Map<string, IOverrides[]>();
+			for (const override of this.consolidatedConfiguration.overrides) {
+				for (const identifier of override.identifiers) {
+					const overridesOfIdentifier = overridesByIdentifier.get(identifier);
+					if (overridesOfIdentifier) {
+						overridesOfIdentifier.push(override);
+					} else {
+						overridesByIdentifier.set(identifier, [override]);
+					}
+				}
+			}
+			const identifiers: string[] = [];
+			for (const [identifier, overridesOfIdentifier] of overridesByIdentifier) {
+				// The override value of an identifier with one override is that override's value: look it up
+				// without cloning and merging the contents of the identifier, as getOverrideValue does
+				const hasOverrideValue = this.key && overridesOfIdentifier.length === 1
+					? !!overridesOfIdentifier[0].contents && getConfigurationValue(overridesOfIdentifier[0].contents, this.key) !== undefined
+					: this.consolidatedConfiguration.getOverrideValue(this.key, identifier) !== undefined;
+				if (hasOverrideValue) {
+					identifiers.push(identifier);
+				}
+			}
+			this._overrideIdentifiers = identifiers.length ? identifiers : null;
+		}
+		return this._overrideIdentifiers ?? undefined;
 	}
 
 	private toInspectValue(inspectValue: IInspectValue<V> | undefined | null): IInspectValue<V> | undefined {
@@ -861,35 +893,11 @@ export class Configuration {
 		const consolidateConfigurationModel = this.getConsolidatedConfigurationModel(key, overrides, workspace);
 		const folderConfigurationModel = this.getFolderConfigurationModelForResource(overrides.resource, workspace);
 		const memoryConfigurationModel = overrides.resource ? this._memoryConfigurationByResource.get(overrides.resource) || this._memoryConfiguration : this._memoryConfiguration;
-		// The overrides of each identifier, in order of first appearance
-		const overridesByIdentifier = new Map<string, IOverrides[]>();
-		for (const override of consolidateConfigurationModel.overrides) {
-			for (const overrideIdentifier of override.identifiers) {
-				const overridesOfIdentifier = overridesByIdentifier.get(overrideIdentifier);
-				if (overridesOfIdentifier) {
-					overridesOfIdentifier.push(override);
-				} else {
-					overridesByIdentifier.set(overrideIdentifier, [override]);
-				}
-			}
-		}
-		const overrideIdentifiers = new Set<string>();
-		for (const [overrideIdentifier, overridesOfIdentifier] of overridesByIdentifier) {
-			// The override value of an identifier with one override is that override's value: look it up
-			// without cloning and merging the contents of the identifier, as getOverrideValue does
-			const hasOverrideValue = key && overridesOfIdentifier.length === 1
-				? !!overridesOfIdentifier[0].contents && getConfigurationValue(overridesOfIdentifier[0].contents, key) !== undefined
-				: consolidateConfigurationModel.getOverrideValue(key, overrideIdentifier) !== undefined;
-			if (hasOverrideValue) {
-				overrideIdentifiers.add(overrideIdentifier);
-			}
-		}
-
 		return new ConfigurationInspectValue<C>(
 			key,
 			overrides,
 			consolidateConfigurationModel.getValue<C>(key),
-			overrideIdentifiers.size ? [...overrideIdentifiers] : undefined,
+			consolidateConfigurationModel,
 			this._defaultConfiguration,
 			this._policyConfiguration.isEmpty() ? undefined : this._policyConfiguration,
 			this.applicationConfiguration.isEmpty() ? undefined : this.applicationConfiguration,
