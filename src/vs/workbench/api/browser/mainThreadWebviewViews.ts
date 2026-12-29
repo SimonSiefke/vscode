@@ -20,6 +20,7 @@ export class MainThreadWebviewsViews extends Disposable implements extHostProtoc
 	private readonly _proxy: extHostProtocol.ExtHostWebviewViewsShape;
 
 	private readonly _webviewViews = this._register(new DisposableMap<string, WebviewView>());
+	private readonly _webviewViewSubscriptions = this._register(new DisposableMap<string>());
 	private readonly _webviewViewProviders = this._register(new DisposableMap<string>());
 
 	constructor(
@@ -87,6 +88,7 @@ export class MainThreadWebviewsViews extends Disposable implements extHostProtoc
 				}
 
 				const subscriptions = new DisposableStore();
+				this._webviewViewSubscriptions.set(handle, subscriptions);
 				subscriptions.add(webviewView.onDidChangeVisibility(visible => {
 					this._proxy.$onDidChangeWebviewViewVisibility(handle, visible);
 				}));
@@ -94,7 +96,7 @@ export class MainThreadWebviewsViews extends Disposable implements extHostProtoc
 				subscriptions.add(webviewView.onDispose(() => {
 					this._proxy.$disposeWebviewView(handle);
 					this._webviewViews.deleteAndDispose(handle);
-					subscriptions.dispose();
+					this._webviewViewSubscriptions.deleteAndDispose(handle);
 				}));
 
 				type CreateWebviewViewTelemetry = {
