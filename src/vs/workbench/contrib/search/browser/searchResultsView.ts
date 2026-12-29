@@ -271,10 +271,13 @@ export class FolderMatchRenderer extends Disposable implements ICompressibleTree
 
 	disposeElement(element: ITreeNode<RenderableMatch, any>, index: number, templateData: IFolderMatchTemplate): void {
 		templateData.elementDisposables.clear();
+		// Cached rows keep their template resources; release only the folder.
+		templateData.actions.context = undefined;
 	}
 
 	disposeCompressedElements(node: ITreeNode<ICompressedTreeNode<ISearchTreeFolderMatch>, any>, index: number, templateData: IFolderMatchTemplate): void {
 		templateData.elementDisposables.clear();
+		templateData.actions.context = undefined;
 	}
 
 	disposeTemplate(templateData: IFolderMatchTemplate): void {
@@ -376,6 +379,8 @@ export class FileMatchRenderer extends Disposable implements ICompressibleTreeRe
 
 	disposeElement(element: ITreeNode<RenderableMatch, any>, index: number, templateData: IFileMatchTemplate): void {
 		templateData.elementDisposables.clear();
+		// Cached rows keep their template resources; release only the file.
+		templateData.actions.context = undefined;
 	}
 
 	disposeTemplate(templateData: IFileMatchTemplate): void {
@@ -480,6 +485,11 @@ export class MatchRenderer extends Disposable implements ICompressibleTreeRender
 
 		templateData.actions.context = { viewer: this.searchView.getControl(), element: match } satisfies ISearchActionContext;
 
+	}
+
+	disposeElement(element: ITreeNode<ISearchTreeMatch, void>, index: number, templateData: IMatchTemplate): void {
+		// Cached rows keep their template resources; release only the match.
+		templateData.actions.context = undefined;
 	}
 
 	disposeTemplate(templateData: IMatchTemplate): void {
