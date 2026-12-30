@@ -378,7 +378,14 @@ export class BulkTextEdits {
 			promises.push(promise);
 		}
 
-		await Promise.all(promises);
+		try {
+			await Promise.all(promises);
+		} catch (error) {
+			// release the models that could be resolved, also those that are still being resolved
+			await Promise.allSettled(promises);
+			dispose(tasks);
+			throw error;
+		}
 		return tasks;
 	}
 
