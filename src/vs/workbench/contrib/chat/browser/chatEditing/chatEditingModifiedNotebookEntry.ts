@@ -6,7 +6,7 @@
 import { streamToBuffer } from '../../../../../base/common/buffer.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { StringSHA1 } from '../../../../../base/common/hash.js';
-import { DisposableStore, IReference, thenRegisterOrDispose } from '../../../../../base/common/lifecycle.js';
+import { DisposableStore, IReference, thenRegisterOrDispose, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ResourceMap, ResourceSet } from '../../../../../base/common/map.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import { autorun, IObservable, ITransaction, ObservablePromise, observableValue, transaction } from '../../../../../base/common/observable.js';
@@ -150,6 +150,12 @@ export class ChatEditingModifiedNotebookEntry extends AbstractChatEditingModifie
 
 	private readonly initialContentComparer: SnapshotComparer;
 
+	/**
+	 * Used by the undo/redo elements to reach this entry. The elements stay in the undo stack for as long as
+	 * the notebook is open, so they must not keep this entry (and its chat session) alive after it is disposed.
+	 */
+	private readonly _undoRedoTarget: { entry: ChatEditingModifiedNotebookEntry | undefined } = { entry: this };
+
 	constructor(
 		private readonly modifiedResourceRef: IReference<IResolvedNotebookEditorModel>,
 		originalResourceRef: IReference<IResolvedNotebookEditorModel>,
@@ -173,6 +179,7 @@ export class ChatEditingModifiedNotebookEntry extends AbstractChatEditingModifie
 		@IAgentHostConnectionsService agentHostConnectionsService: IAgentHostConnectionsService,
 	) {
 		super(modifiedResourceRef.object.notebook.uri, telemetryInfo, kind, configurationService, fileConfigService, chatService, fileService, undoRedoService, instantiationService, aiEditTelemetryService, agentHostConnectionsService);
+		this._register(toDisposable(() => this._undoRedoTarget.entry = undefined));
 		this.initialContentComparer = new SnapshotComparer(initialContent);
 		this.modifiedModel = this._register(modifiedResourceRef).object.notebook;
 		this.originalModel = this._register(originalResourceRef).object.notebook;
@@ -461,50 +468,58 @@ export class ChatEditingModifiedNotebookEntry extends AbstractChatEditingModifie
 	protected override _createUndoRedoElement(response: IChatResponseModel): IUndoRedoElement | undefined {
 		const request = response.session.getRequests().find(req => req.id === response.requestId);
 		const label = request?.message.text ? localize('chatNotebookEdit1', "Chat Edit: '{0}'", request.message.text) : localize('chatNotebookEdit2', "Chat Edit");
-		const transientOptions = this.transientOptions;
 		const outputSizeLimit = this.configurationService.getValue<number>(NotebookSetting.outputBackupSizeLimit) * 1024;
+		return ChatEditingModifiedNotebookEntry._createSnapshotUndoRedoElement(label, this._undoRedoTarget, this.modifiedModel, this.transientOptions, outputSizeLimit);
+	}
 
+	// static, so that the element does not capture the entry or the response
+	private static _createSnapshotUndoRedoElement(label: string, target: { readonly entry: ChatEditingModifiedNotebookEntry | undefined }, modifiedModel: NotebookTextModel, transientOptions: TransientOptions | undefined, outputSizeLimit: number): IUndoRedoElement {
 		// create a snapshot of the current state of the model, before the next set of edits
-		let initial = createSnapshot(this.modifiedModel, transientOptions, outputSizeLimit);
+		let initial = createSnapshot(modifiedModel, transientOptions, outputSizeLimit);
 		let last = '';
 		let redoState = ModifiedFileEntryState.Rejected;
 
 		return {
 			type: UndoRedoElementType.Resource,
-			resource: this.modifiedURI,
+			resource: modifiedModel.uri,
 			label,
 			code: 'chat.edit',
 			confirmBeforeUndo: false,
 			undo: async () => {
-				last = createSnapshot(this.modifiedModel, transientOptions, outputSizeLimit);
-				this._isEditFromUs = true;
-				try {
-					restoreSnapshot(this.modifiedModel, initial);
-					restoreSnapshot(this.originalModel, initial);
-				} finally {
-					this._isEditFromUs = false;
+				last = createSnapshot(modifiedModel, transientOptions, outputSizeLimit);
+				if (!target.entry) {
+					restoreSnapshot(modifiedModel, initial);
+					return;
 				}
-				redoState = this._stateObs.get() === ModifiedFileEntryState.Accepted ? ModifiedFileEntryState.Accepted : ModifiedFileEntryState.Rejected;
-				this._stateObs.set(ModifiedFileEntryState.Rejected, undefined);
-				this.updateCellDiffInfo([], undefined);
-				this.initializeModelsFromDiff();
-				this._notifySessionAction('userModified');
+				const previousState = target.entry._restoreFromUndoRedo(initial, ModifiedFileEntryState.Rejected);
+				redoState = previousState === ModifiedFileEntryState.Accepted ? ModifiedFileEntryState.Accepted : ModifiedFileEntryState.Rejected;
 			},
 			redo: async () => {
-				initial = createSnapshot(this.modifiedModel, transientOptions, outputSizeLimit);
-				this._isEditFromUs = true;
-				try {
-					restoreSnapshot(this.modifiedModel, last);
-					restoreSnapshot(this.originalModel, last);
-				} finally {
-					this._isEditFromUs = false;
+				initial = createSnapshot(modifiedModel, transientOptions, outputSizeLimit);
+				if (!target.entry) {
+					restoreSnapshot(modifiedModel, last);
+					return;
 				}
-				this._stateObs.set(redoState, undefined);
-				this.updateCellDiffInfo([], undefined);
-				this.initializeModelsFromDiff();
-				this._notifySessionAction('userModified');
+				target.entry._restoreFromUndoRedo(last, redoState);
 			}
 		};
+	}
+
+	/** Returns the state before the new state was set. */
+	private _restoreFromUndoRedo(snapshot: string, state: ModifiedFileEntryState): ModifiedFileEntryState {
+		this._isEditFromUs = true;
+		try {
+			restoreSnapshot(this.modifiedModel, snapshot);
+			restoreSnapshot(this.originalModel, snapshot);
+		} finally {
+			this._isEditFromUs = false;
+		}
+		const previousState = this._stateObs.get();
+		this._stateObs.set(state, undefined);
+		this.updateCellDiffInfo([], undefined);
+		this.initializeModelsFromDiff();
+		this._notifySessionAction('userModified');
+		return previousState;
 	}
 
 	protected override async _areOriginalAndModifiedIdentical(): Promise<boolean> {
