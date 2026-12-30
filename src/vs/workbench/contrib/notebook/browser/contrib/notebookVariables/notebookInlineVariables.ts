@@ -22,7 +22,7 @@ import { IConfigurationService } from '../../../../../../platform/configuration/
 import { ServicesAccessor } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { createInlineValueDecoration } from '../../../../debug/browser/debugEditorContribution.js';
 import { IDebugService, State } from '../../../../debug/common/debug.js';
-import { NotebookSetting } from '../../../common/notebookCommon.js';
+import { CellUri, NotebookSetting } from '../../../common/notebookCommon.js';
 import { ICellExecutionStateChangedEvent, INotebookExecutionStateService, NotebookExecutionType } from '../../../common/notebookExecutionStateService.js';
 import { INotebookKernelService, VariablesResult } from '../../../common/notebookKernelService.js';
 import { INotebookActionContext, NotebookAction } from '../../controller/coreActions.js';
@@ -66,6 +66,8 @@ export class NotebookInlineVariablesController extends Disposable implements INo
 			}
 		}));
 
+		this._register(this.notebookEditor.onDidChangeViewCells(() => this.clearRemovedCells()));
+
 		this._register(Event.runAndSubscribe(this.configurationService.onDidChangeConfiguration, e => {
 			if (!e || e.affectsConfiguration(NotebookSetting.notebookInlineValues)) {
 				if (this.configurationService.getValue<'on' | 'auto' | 'off'>(NotebookSetting.notebookInlineValues) === 'off') {
@@ -73,6 +75,21 @@ export class NotebookInlineVariablesController extends Disposable implements INo
 				}
 			}
 		}));
+	}
+
+	private clearRemovedCells(): void {
+		for (const cell of [...this.cellDecorationIds.keys()]) {
+			if (this.notebookEditor.getCellByHandle(cell.handle) !== cell) {
+				this.clearCellInlineDecorations(cell);
+			}
+		}
+		for (const [uri, source] of [...this.currentCancellationTokenSources]) {
+			const cell = CellUri.parse(uri);
+			if (!cell || !this.notebookEditor.getCellByHandle(cell.handle)) {
+				source.cancel();
+				this.currentCancellationTokenSources.delete(uri);
+			}
+		}
 	}
 
 	private async updateInlineVariables(event: ICellExecutionStateChangedEvent): Promise<void> {
@@ -322,6 +339,10 @@ export class NotebookInlineVariablesController extends Disposable implements INo
 					}
 				}
 			});
+		}
+
+		if (token.isCancellationRequested || this.notebookEditor.getCellByHandle(cell.handle) !== cell) {
+			return; // a newer request is running or the cell was removed in the meantime
 		}
 
 		if (inlineDecorations.length > 0) {
