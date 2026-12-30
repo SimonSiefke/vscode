@@ -10,6 +10,7 @@ import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { isWindows } from '../../../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IHoverService } from '../../../../../platform/hover/browser/hover.js';
+import type { IManagedHoverContentOrFactory } from '../../../../../base/browser/ui/hover/hover.js';
 import { NullHoverService } from '../../../../../platform/hover/test/browser/nullHoverService.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ITunnelService } from '../../../../../platform/tunnel/common/tunnel.js';
@@ -33,6 +34,7 @@ suite('Debug - Base Debug View', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 	let renderer: DebugExpressionRenderer;
 	let configurationService: TestConfigurationService;
+	let instantiationService: TestInstantiationService;
 
 	function assertVariable(session: MockSession, scope: Scope, disposables: Pick<DisposableStore, 'add'>, displayType: boolean) {
 		let variable = new Variable(session, 1, scope, 2, 'foo', 'bar.foo', undefined, 0, 0, undefined, {}, 'string');
@@ -98,7 +100,7 @@ suite('Debug - Base Debug View', () => {
 	 * Instantiate services for use by the functions being tested.
 	 */
 	setup(() => {
-		const instantiationService: TestInstantiationService = workbenchInstantiationService(undefined, disposables);
+		instantiationService = workbenchInstantiationService(undefined, disposables);
 		configurationService = instantiationService.createInstance(TestConfigurationService);
 		instantiationService.stub(IConfigurationService, configurationService);
 		instantiationService.stub(ITunnelService, { canTunnel: () => false });
@@ -189,6 +191,42 @@ suite('Debug - Base Debug View', () => {
 		store.add(renderer.renderValue(container, expression, { colorize: true }));
 		assert.ok(container.querySelector('a'));
 		assert.strictEqual(container.querySelector('a')!.textContent, expression.value);
+	});
+
+	test('releases the links of the previous hover when the hover is shown again', () => {
+		const contents: IManagedHoverContentOrFactory[] = [];
+		instantiationService.stub(IHoverService, {
+			...NullHoverService,
+			setupManagedHover: (_delegate, _target, content) => {
+				contents.push(content);
+				return { dispose: () => { }, show: () => { }, hide: () => { }, update: () => { } };
+			}
+		});
+		const hoverRenderer = instantiationService.createInstance(DebugExpressionRenderer);
+		const rendered = disposables.add(hoverRenderer.renderValue($('.container'), 'https://example.com', { wasANSI: true }));
+		const showHover = () => {
+			const content = contents[0];
+			assert.ok(typeof content === 'function');
+			const element = content();
+			assert.ok(dom.isHTMLElement(element));
+			const link = element.querySelector('a');
+			assert.ok(link);
+			return link;
+		};
+		// The listeners of a link show that it can be clicked while the modifier key is pressed
+		const reactsToMouse = (link: HTMLElement) => {
+			link.classList.remove('pointer');
+			link.dispatchEvent(new MouseEvent('mousemove', { ctrlKey: true, metaKey: true }));
+			return link.classList.contains('pointer');
+		};
+
+		const first = showHover();
+		const beforeSecond = reactsToMouse(first);
+		const second = showHover();
+		const afterSecond = [reactsToMouse(first), reactsToMouse(second)];
+		rendered.dispose();
+
+		assert.deepStrictEqual({ beforeSecond, afterSecond, afterDispose: reactsToMouse(second) }, { beforeSecond: true, afterSecond: [false, true], afterDispose: false });
 	});
 
 	test('render variable', () => {

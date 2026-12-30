@@ -6,7 +6,7 @@
 import * as dom from '../../../../base/browser/dom.js';
 import { HighlightedLabel, IHighlight } from '../../../../base/browser/ui/highlightedlabel/highlightedLabel.js';
 import { getDefaultHoverDelegate } from '../../../../base/browser/ui/hover/hoverDelegateFactory.js';
-import { DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
+import { DisposableStore, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { IObservable } from '../../../../base/common/observable.js';
 import { removeAnsiEscapeCodes, truncateLongLines } from '../../../../base/common/strings.js';
 import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
@@ -217,15 +217,18 @@ export class DebugExpressionRenderer {
 
 		if (options.hover !== false) {
 			const { commands = [] } = options.hover || {};
+			// The hover creates its links again each time it is shown
+			const hoverContentStore = store.add(new MutableDisposable<DisposableStore>());
 			store.add(this.hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), container, () => {
 				const container = dom.$('div');
 				const markdownHoverElement = dom.$('div.hover-row');
 				const hoverContentsElement = dom.append(markdownHoverElement, dom.$('div.hover-contents'));
 				const hoverContentsPre = dom.append(hoverContentsElement, dom.$('pre.debug-var-hover-pre'));
 				if (supportsANSI) {
+					const linkStore = hoverContentStore.value = new DisposableStore();
 					// note: intentionally using `this.linkDetector` so we don't blindly linkify the
 					// entire contents and instead only link file paths that it contains.
-					hoverContentsPre.appendChild(handleANSIOutput(value, this.linkDetector, session ? session.root : undefined, options.highlights, hoverBehavior, maxLineLength || undefined));
+					hoverContentsPre.appendChild(handleANSIOutput(value, this.linkDetector, session ? session.root : undefined, options.highlights, { type: DebugLinkHoverBehavior.None, store: linkStore }, maxLineLength || undefined));
 				} else {
 					hoverContentsPre.textContent = value;
 				}
