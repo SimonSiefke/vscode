@@ -16,7 +16,8 @@ import { TestConfigurationService } from '../../../configuration/test/common/tes
 import { DialogMainService } from '../../../dialogs/electron-main/dialogMainService.js';
 import { IEnvironmentMainService } from '../../../environment/electron-main/environmentMainService.js';
 import { TestInstantiationService } from '../../../instantiation/test/common/instantiationServiceMock.js';
-import { NullLogService } from '../../../log/common/log.js';
+import { LogLevel, NullLogService } from '../../../log/common/log.js';
+import { LoggerMainService } from '../../../log/electron-main/loggerService.js';
 import { IProductService } from '../../../product/common/productService.js';
 import { InMemoryTestStateMainService } from '../../../test/electron-main/workbenchTestServices.js';
 import { IThemeMainService } from '../../../theme/electron-main/themeMainService.js';
@@ -26,7 +27,7 @@ import { URI } from '../../../../base/common/uri.js';
 import { NativeParsedArgs } from '../../../environment/common/argv.js';
 import { FocusMode } from '../../../native/common/native.js';
 import { release } from 'os';
-import { BaseWindow } from '../../electron-main/windowImpl.js';
+import { BaseWindow, CodeWindow } from '../../electron-main/windowImpl.js';
 import { defaultBrowserWindowOptions, getAuxiliaryWindowRestoreMode, getClaimedAuxiliaryWindowMode, isBackgroundThrottlingAllowed, isHiddenWindowMode, runWindowRecovery } from '../../electron-main/windows.js';
 
 const displayBounds = { x: 0, y: 0, width: 1440, height: 900 };
@@ -454,4 +455,42 @@ suite('BaseWindow - hidden window mode', () => {
 			assert.deepStrictEqual([notifyFocus.callCount, show.callCount, focus.callCount], [0, 0, 0]);
 		});
 	}
+});
+
+suite('CodeWindow - loggers', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('deregisters the loggers of the outgoing workbench when the window loads again', () => {
+		const loggerMainService = store.add(new LoggerMainService(LogLevel.Info, URI.file('/logs')));
+		const window: CodeWindow = Object.assign(Object.create(CodeWindow.prototype), {
+			_id: 1,
+			_win: { loadURL: () => { }, setTitle: () => { } },
+			_onWillLoad: store.add(new Emitter<ILoadEvent>()),
+			readyState: 0,
+			wasLoaded: false,
+			logService: store.add(new NullLogService()),
+			loggerMainService,
+			environmentMainService: { isBuilt: true, logsHome: URI.file('/logs') },
+			productService: { nameLong: 'Test' },
+			isDocumentEdited: () => false,
+			getRepresentedFilename: () => undefined,
+			updateConfiguration: () => { }
+		});
+		const register = (id: string, windowId?: number) => loggerMainService.registerLogger({ id, resource: URI.file(`/logs/${id}.log`) }, windowId);
+		const registered = () => Array.from(loggerMainService.getRegisteredLoggers(), logger => logger.id);
+
+		register('main');
+		register('window2/renderer', 2);
+		window.load(upcastPartial<INativeWindowConfiguration>({}));
+		register('terminal', 1);
+		register('window1/firstLoad', 1);
+		const beforeReload = registered();
+		window.load(upcastPartial<INativeWindowConfiguration>({}), { isReload: true });
+		register('window1/secondLoad', 1);
+
+		assert.deepStrictEqual({ beforeReload, afterReload: registered() }, {
+			beforeReload: ['main', 'window2/renderer', 'terminal', 'window1/firstLoad'],
+			afterReload: ['main', 'window2/renderer', 'terminal', 'window1/secondLoad']
+		});
+	});
 });

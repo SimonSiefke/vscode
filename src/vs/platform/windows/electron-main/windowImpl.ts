@@ -13,6 +13,7 @@ import { FileAccess, Schemas } from '../../../base/common/network.js';
 import { join } from '../../../base/common/path.js';
 import { getMarks, mark } from '../../../base/common/performance.js';
 import { isTahoeOrNewer, isLinux, isMacintosh, isWindows } from '../../../base/common/platform.js';
+import { joinPath } from '../../../base/common/resources.js';
 import { URI } from '../../../base/common/uri.js';
 import { localize } from '../../../nls.js';
 import { release } from 'os';
@@ -1397,6 +1398,13 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
 		} else {
 			windowUrl = FileAccess.asBrowserUri(`vs/code/electron-browser/workbench/workbench${this.environmentMainService.isBuilt ? '' : '-dev'}.html`).toString(true);
 		}
+
+		// Deregister the loggers of the outgoing workbench, the new one registers its own.
+		// Log files outside of the folder of this window can be in use by other windows.
+		if (this.wasLoaded) {
+			this.loggerMainService.deregisterLoggers(this.id, joinPath(this.environmentMainService.logsHome, `window${this.id}`));
+		}
+
 		this._win.loadURL(windowUrl);
 
 		// Remember that we did load

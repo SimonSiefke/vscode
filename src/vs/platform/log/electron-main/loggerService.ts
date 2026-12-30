@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ResourceMap } from '../../../base/common/map.js';
+import { isEqualOrParent } from '../../../base/common/resources.js';
 import { URI } from '../../../base/common/uri.js';
 import { Event } from '../../../base/common/event.js';
 import { refineServiceDecorator } from '../../instantiation/common/instantiation.js';
@@ -28,7 +29,10 @@ export interface ILoggerMainService extends ILoggerService {
 
 	getGlobalLoggers(): ILoggerResource[];
 
-	deregisterLoggers(windowId: number): void;
+	/**
+	 * Deregister the loggers of the window, or only those with a log file in the given folder.
+	 */
+	deregisterLoggers(windowId: number, folder?: URI): void;
 
 }
 
@@ -89,9 +93,9 @@ export class LoggerMainService extends LoggerService implements ILoggerMainServi
 			}), e => e.added.length > 0 || e.removed.length > 0);
 	}
 
-	deregisterLoggers(windowId: number): void {
+	deregisterLoggers(windowId: number, folder?: URI): void {
 		for (const [resource, resourceWindow] of this.loggerResourcesByWindow) {
-			if (resourceWindow === windowId) {
+			if (resourceWindow === windowId && (!folder || isEqualOrParent(resource, folder))) {
 				this.deregisterLogger(resource);
 			}
 		}
