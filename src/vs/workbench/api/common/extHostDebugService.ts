@@ -896,12 +896,21 @@ export abstract class ExtHostDebugServiceBase extends DisposableCls implements I
 		const session = await this.getSession(sessionDto);
 		if (session) {
 			this._onDidTerminateDebugSession.fire(session.api);
-			this._debugSessions.delete(session.id);
-			for (const [id, entry] of this._debugVisualizationElements) {
-				entry.sessionIds.delete(session.id);
-				if (entry.sessionIds.size === 0) {
-					this._debugVisualizationElements.deleteAndDispose(id);
-				}
+			this.removeSession(session.id);
+		}
+	}
+
+	/** The session failed to start, so it was never announced and there is no event for its end. */
+	public $acceptDebugSessionRemoved(sessionId: DebugSessionUUID): void {
+		this.removeSession(sessionId);
+	}
+
+	private removeSession(sessionId: DebugSessionUUID): void {
+		this._debugSessions.delete(sessionId);
+		for (const [id, entry] of this._debugVisualizationElements) {
+			entry.sessionIds.delete(sessionId);
+			if (entry.sessionIds.size === 0) {
+				this._debugVisualizationElements.deleteAndDispose(id);
 			}
 		}
 	}

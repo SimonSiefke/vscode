@@ -38,7 +38,7 @@ import { IWorkspaceEditingService } from '../../../services/workspaces/common/wo
 import { workbenchInstantiationService } from '../../../test/browser/workbenchTestServices.js';
 import { TestActivityService, TestWorkspaceTrustRequestService, mock } from '../../../test/common/workbenchTestServices.js';
 import { MainThreadDebugService } from '../../browser/mainThreadDebugService.js';
-import { ExtHostDebugServiceShape } from '../../common/extHost.protocol.js';
+import { ExtHostDebugServiceShape, IDebugSessionDto } from '../../common/extHost.protocol.js';
 import { SingleProxyRPCProtocol } from '../common/testRPCProtocol.js';
 
 suite('MainThreadDebugService', () => {
@@ -324,6 +324,33 @@ suite('MainThreadDebugService', () => {
 			await failingSession!.terminate();
 
 			assert.deepStrictEqual({ started, state: failingSession!.state, ended }, { started: false, state: State.Inactive, ended: [] });
+		});
+
+		test('removes a failed session from the extension host when a similar session is started', async () => {
+			const cached: string[] = [];
+			const removed: string[] = [];
+			const proxy = new class extends mock<ExtHostDebugServiceShape>() {
+				override async $startDASession(_handle: number, session: IDebugSessionDto): Promise<void> {
+					const id = typeof session === 'string' ? session : session.id;
+					cached.push(id);
+					mainThread.$sessionCached(id);
+					throw Object.assign(new Error('adapter failed'), { showUser: false });
+				}
+				override $sendDAMessage(): void { }
+				override async $stopDASession(): Promise<void> { }
+				override $acceptDebugSessionRemoved(id: string): void { removed.push(id); }
+				override $acceptDebugSessionActiveChanged(): void { }
+				override $acceptStackFrameFocus(): void { }
+			};
+			const mainThread = store.add(new MainThreadDebugService(SingleProxyRPCProtocol(proxy), service, new (mock<IDebugVisualizerService>())()));
+			createDebugAdapter = session => store.add(mainThread.createDebugAdapter(session));
+
+			for (let i = 0; i < 3; i++) {
+				await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
+			}
+
+			// The last session is still known, because the model keeps it for the debug console
+			assert.deepStrictEqual({ count: cached.length, removed }, { count: 3, removed: cached.slice(0, 2) });
 		});
 
 		test('releases the adapter of a failed session when a similar session is started', async () => {

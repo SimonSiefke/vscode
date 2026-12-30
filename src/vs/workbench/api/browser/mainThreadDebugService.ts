@@ -64,6 +64,13 @@ export class MainThreadDebugService implements MainThreadDebugServiceShape, IDeb
 					this._debugAdapters.delete(handle);
 				}
 			}
+			const sessionIds = new Set([...sessions].map(s => s.getId()));
+			for (const id of this._extHostKnownSessions) {
+				if (!sessionIds.has(id)) {
+					this._extHostKnownSessions.delete(id);
+					this._proxy.$acceptDebugSessionRemoved(id);
+				}
+			}
 
 			let store = sessionListeners.get(session);
 			if (!store) {
