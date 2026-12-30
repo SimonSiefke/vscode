@@ -10,7 +10,7 @@ import { Emitter, Event } from '../../../../../base/common/event.js';
 import * as glob from '../../../../../base/common/glob.js';
 import { Iterable } from '../../../../../base/common/iterator.js';
 import { Lazy } from '../../../../../base/common/lazy.js';
-import { Disposable, DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, IReference, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../../../base/common/map.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import { basename, isEqual } from '../../../../../base/common/resources.js';
@@ -28,7 +28,7 @@ import { INotebookEditorOptions } from '../notebookBrowser.js';
 import { NotebookDiffEditorInput } from '../../common/notebookDiffEditorInput.js';
 import { NotebookCellTextModel } from '../../common/model/notebookCellTextModel.js';
 import { NotebookTextModel } from '../../common/model/notebookTextModel.js';
-import { ACCESSIBLE_NOTEBOOK_DISPLAY_ORDER, CellUri, NotebookSetting, INotebookContributionData, INotebookExclusiveDocumentFilter, INotebookRendererInfo, INotebookTextModel, IOrderedMimeType, IOutputDto, MimeTypeDisplayOrder, NotebookEditorPriority, NotebookRendererMatch, NOTEBOOK_DISPLAY_ORDER, RENDERER_EQUIVALENT_EXTENSIONS, RENDERER_NOT_AVAILABLE, NotebookExtensionDescription, INotebookStaticPreloadInfo, NotebookData } from '../../common/notebookCommon.js';
+import { ACCESSIBLE_NOTEBOOK_DISPLAY_ORDER, CellUri, NotebookSetting, INotebookContributionData, INotebookExclusiveDocumentFilter, INotebookRendererInfo, INotebookTextModel, IOrderedMimeType, IResolvedNotebookEditorModel, IOutputDto, MimeTypeDisplayOrder, NotebookEditorPriority, NotebookRendererMatch, NOTEBOOK_DISPLAY_ORDER, RENDERER_EQUIVALENT_EXTENSIONS, RENDERER_NOT_AVAILABLE, NotebookExtensionDescription, INotebookStaticPreloadInfo, NotebookData } from '../../common/notebookCommon.js';
 import { NotebookEditorInput } from '../../common/notebookEditorInput.js';
 import { INotebookEditorModelResolverService } from '../../common/notebookEditorModelResolverService.js';
 import { NotebookOutputRendererInfo, NotebookStaticPreloadInfo } from '../../common/notebookOutputRenderer.js';
@@ -227,6 +227,7 @@ export class NotebookProviderInfoStore extends Disposable {
 				}
 
 				let notebookOptions: INotebookEditorOptions;
+				let modelReference: IReference<IResolvedNotebookEditorModel> | undefined;
 
 				if (resource.scheme === Schemas.vscodeNotebookCellOutput) {
 					if (data?.handle === undefined || !data?.notebook) {
@@ -237,9 +238,12 @@ export class NotebookProviderInfoStore extends Disposable {
 
 					cellOptions = { resource: cellUri, options };
 
-					const cellIndex = await this._notebookEditorModelResolverService.resolve(notebookUri)
-						.then(model => model.object.notebook.cells.findIndex(cell => cell.handle === data?.handle))
-						.then(index => index >= 0 ? index : 0);
+					let notebook = this._instantiationService.invokeFunction(accessor => accessor.get(INotebookService).getNotebookTextModel(notebookUri));
+					if (!notebook) {
+						modelReference = await this._notebookEditorModelResolverService.resolve(notebookUri);
+						notebook = modelReference.object.notebook;
+					}
+					const cellIndex = Math.max(0, notebook.cells.findIndex(cell => cell.handle === data?.handle));
 
 					const cellIndexesToRanges: ICellRange[] = [{ start: cellIndex, end: cellIndex + 1 }];
 
@@ -258,6 +262,10 @@ export class NotebookProviderInfoStore extends Disposable {
 				}
 				const preferredResourceParam = cellOptions?.resource;
 				const editor = NotebookEditorInput.getOrCreate(this._instantiationService, notebookUri, preferredResourceParam, notebookProviderInfo.id);
+				if (modelReference) {
+					// keep the notebook until the editor is closed, so that opening the editor does not load it again
+					Event.once(editor.onWillDispose)(() => modelReference.dispose());
+				}
 				return { editor, options: notebookOptions };
 			};
 

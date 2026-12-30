@@ -4,21 +4,29 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import * as sinon from 'sinon';
 import { Event } from '../../../../../base/common/event.js';
-import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
-import { mock } from '../../../../../base/test/common/mock.js';
+import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IAccessibilityService } from '../../../../../platform/accessibility/common/accessibility.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IFileService } from '../../../../../platform/files/common/files.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
 import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
+import { INotebookEditorOptions } from '../../browser/notebookBrowser.js';
+import { notebooksExtensionPoint } from '../../browser/notebookExtensionPoint.js';
 import { NotebookProviderInfoStore } from '../../browser/services/notebookServiceImpl.js';
+import { NotebookCellTextModel } from '../../common/model/notebookCellTextModel.js';
+import { NotebookTextModel } from '../../common/model/notebookTextModel.js';
+import { CellUri, IResolvedNotebookEditorModel } from '../../common/notebookCommon.js';
 import { INotebookEditorModelResolverService } from '../../common/notebookEditorModelResolverService.js';
 import { NotebookProviderInfo } from '../../common/notebookProvider.js';
+import { INotebookService } from '../../common/notebookService.js';
 import { EditorResolverService } from '../../../../services/editor/browser/editorResolverService.js';
-import { RegisteredEditorPriority } from '../../../../services/editor/common/editorResolverService.js';
+import { IEditorGroup } from '../../../../services/editor/common/editorGroupsService.js';
+import { EditorInputFactoryObject, IEditorResolverService, RegisteredEditorPriority } from '../../../../services/editor/common/editorResolverService.js';
 import { IExtensionService, nullExtensionDescription } from '../../../../services/extensions/common/extensions.js';
 import { workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 
@@ -92,4 +100,83 @@ suite('NotebookProviderInfoStore', function () {
 		assert.strictEqual(providers[0] === barInfo, true);
 	});
 
+	for (const isLoaded of [false, true]) {
+		test(`does not keep a notebook after opening one of its cell outputs when it was ${isLoaded ? 'already loaded' : 'not loaded yet'}`, async function () {
+			const resource = URI.parse('file:///test/nb.foo');
+			const notebook = upcastPartial<NotebookTextModel>({
+				cells: [0, 1, 2].map(handle => upcastPartial<NotebookCellTextModel>({ handle }))
+			});
+			let references = 0;
+			const modelResolverService = new class extends mock<INotebookEditorModelResolverService>() {
+				override async resolve() {
+					references++;
+					return {
+						object: upcastPartial<IResolvedNotebookEditorModel>({ resource, notebook }),
+						dispose: () => references--
+					};
+				}
+			};
+			// The handler of an extension point can only be set once
+			const setHandler = sinon.stub(notebooksExtensionPoint, 'setHandler').returns(Disposable.None);
+			disposables.add(toDisposable(() => setHandler.restore()));
+			const factories: EditorInputFactoryObject[] = [];
+			const instantiationService = workbenchInstantiationService(undefined, disposables);
+			instantiationService.stub(INotebookService, new class extends mock<INotebookService>() {
+				override onDidAddNotebookDocument = Event.None;
+				override getNotebookTextModel() { return isLoaded ? notebook : undefined; }
+			});
+			instantiationService.stub(INotebookEditorModelResolverService, modelResolverService);
+			const store = disposables.add(new NotebookProviderInfoStore(
+				new class extends mock<IStorageService>() {
+					override get() { return ''; }
+					override store() { }
+					override getObject() { return {}; }
+				},
+				new class extends mock<IExtensionService>() {
+					override onDidRegisterExtensions = Event.None;
+				},
+				new class extends mock<IEditorResolverService>() {
+					override bufferChangeEvents(callback: Function) { callback(); }
+					override registerEditor(...args: Parameters<IEditorResolverService['registerEditor']>) {
+						factories.push(args[3]);
+						return Disposable.None;
+					}
+				},
+				new TestConfigurationService(),
+				new class extends mock<IAccessibilityService>() {
+					override onDidChangeScreenReaderOptimized: Event<void> = Event.None;
+				},
+				instantiationService,
+				new class extends mock<IFileService>() { },
+				modelResolverService,
+				new class extends mock<IUriIdentityService>() {
+					override asCanonicalUri(uri: URI) { return uri; }
+				}
+			));
+			store.add(new NotebookProviderInfo({
+				extension: nullExtensionDescription.identifier,
+				id: 'foo',
+				displayName: 'foo',
+				selectors: [{ filenamePattern: '*.foo' }],
+				priority: RegisteredEditorPriority.default,
+				providerDisplayName: 'foo',
+			}));
+
+			const output = CellUri.generateCellOutputUriWithIndex(resource, CellUri.generate(resource, 1), 0);
+			const { editor, options } = await factories[0].createEditorInput!({ resource: output }, upcastPartial<IEditorGroup>({}));
+			disposables.add(editor);
+			const referencesWhileOpen = references;
+			editor.dispose();
+
+			assert.deepStrictEqual({
+				cellSelections: (options as INotebookEditorOptions).cellSelections,
+				referencesWhileOpen,
+				references
+			}, {
+				cellSelections: [{ start: 1, end: 2 }],
+				referencesWhileOpen: isLoaded ? 0 : 1,
+				references: 0
+			});
+		});
+	}
 });
