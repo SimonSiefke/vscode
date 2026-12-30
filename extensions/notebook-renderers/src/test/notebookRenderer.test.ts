@@ -512,6 +512,35 @@ suite('Notebook builtin output renderer', () => {
 			`\u001b[1;31mNameError\u001b[0m: name 'x' is not defined`
 	};
 
+	test('Removed outputs are released', async () => {
+		const disposed: string[] = [];
+		let rendering = '';
+		const context: IRichRenderContext = {
+			...createContext(),
+			onDidChangeSettings: () => {
+				const id = rendering;
+				return { dispose: () => { disposed.push(id); } };
+			}
+		};
+		const renderer = await activate(context);
+		assert.ok(renderer, 'Renderer not created');
+
+		for (const id of ['1', '2']) {
+			rendering = id;
+			await renderer!.renderOutputItem(createOutputItem('content', 'text/plain', id), new OutputHtml().getFirstOuputElement());
+		}
+
+		renderer!.disposeOutputItem!('1');
+		assert.deepStrictEqual(disposed, ['1']);
+
+		// only the remaining output is still known to the renderer
+		renderer!.disposeOutputItem!();
+		assert.deepStrictEqual(disposed, ['1', '2']);
+
+		renderer!.disposeOutputItem!();
+		assert.deepStrictEqual(disposed, ['1', '2']);
+	});
+
 	test(`Should clean up raw IPython error stack traces`, async () => {
 		LinkDetector.injectedHtmlCreator = (value: string) => value;
 		const context = createContext({ outputWordWrap: true, outputScrolling: true });
