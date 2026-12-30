@@ -1811,6 +1811,7 @@ async function webviewPreloads(ctx: PreloadContext) {
 				}
 				outputContainer?.classList.add(...event.data.addedClassNames);
 				outputContainer?.classList.remove(...event.data.removedClassNames);
+				viewModel.removeUnusedOutputCell(event.data.cellId);
 				break;
 			}
 			case 'markupDecorations': {
@@ -2437,6 +2438,16 @@ async function webviewPreloads(ctx: PreloadContext) {
 		public clearOutput(cellId: string, outputId: string, rendererId: string | undefined) {
 			const cell = this._outputCells.get(cellId);
 			cell?.clearOutput(outputId, rendererId);
+			this.removeUnusedOutputCell(cellId);
+		}
+
+		/** Removes the elements of a cell that has no outputs and no decorations. They are created again when needed. */
+		public removeUnusedOutputCell(cellId: string) {
+			const cell = this._outputCells.get(cellId);
+			if (cell?.isUnused) {
+				cell.remove();
+				this._outputCells.delete(cellId);
+			}
 		}
 
 		public showOutput(cellId: string, outputId: string, top: number) {
@@ -2726,13 +2737,15 @@ async function webviewPreloads(ctx: PreloadContext) {
 
 	class OutputCell {
 		public readonly element: HTMLElement;
+		private readonly upperWrapperElement: HTMLElement;
+		private readonly lowerWrapperElement: HTMLElement;
 		private readonly outputElements = new Map</*outputId*/ string, OutputContainer>();
 
 		constructor(cellId: string) {
 			const container = window.document.getElementById('container')!;
 
-			const upperWrapperElement = createFocusSink(cellId);
-			container.appendChild(upperWrapperElement);
+			this.upperWrapperElement = createFocusSink(cellId);
+			container.appendChild(this.upperWrapperElement);
 
 			this.element = document.createElement('div');
 			this.element.style.position = 'absolute';
@@ -2744,8 +2757,19 @@ async function webviewPreloads(ctx: PreloadContext) {
 			container.appendChild(this.element);
 			this.element = this.element;
 
-			const lowerWrapperElement = createFocusSink(cellId, true);
-			container.appendChild(lowerWrapperElement);
+			this.lowerWrapperElement = createFocusSink(cellId, true);
+			container.appendChild(this.lowerWrapperElement);
+		}
+
+		public get isUnused(): boolean {
+			// Decorations are class names next to `cell_container`
+			return this.outputElements.size === 0 && this.element.classList.length === 1;
+		}
+
+		public remove() {
+			this.upperWrapperElement.remove();
+			this.element.remove();
+			this.lowerWrapperElement.remove();
 		}
 
 		public dispose() {
