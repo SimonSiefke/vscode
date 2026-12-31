@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { withTestCodeEditor } from '../../../../test/browser/testCodeEditor.js';
+import { Position } from '../../../../common/core/position.js';
 import { Range } from '../../../../common/core/range.js';
 import { ReferencesModel } from '../../browser/referencesModel.js';
 import { ctxHasSymbols, SymbolNavigationService } from '../../browser/symbolNavigation.js';
@@ -17,21 +18,19 @@ suite('SymbolNavigationService', () => {
 
 	test('disposes the previous state when navigating again', () => {
 		withTestCodeEditor(['one', 'two', 'three'], {}, (editor, _viewModel, instantiationService) => {
-			const uri = editor.getModel()!.uri;
-			const references = new ReferencesModel([
-				{ uri, range: new Range(1, 1, 1, 4) },
-				{ uri, range: new Range(2, 1, 2, 4) },
-			], 'title');
-			const hasSymbols = () => ctxHasSymbols.getValue(instantiationService.get(IContextKeyService));
+			const { uri } = editor.getModel();
+			const [first, second, third] = [1, 2, 3].map(line => ({ uri, range: new Range(line, 1, line, 4) }));
 			const service = instantiationService.createInstance(SymbolNavigationService);
 
-			service.put(references.references[0]);
-			service.put(references.references[1]);
-			const before = hasSymbols();
-			service.reset();
+			service.put(new ReferencesModel([first, second], 'title').references[0]);
+			service.put(new ReferencesModel([first, third], 'title').references[0]);
+			// Line 3 is only a result of the second navigation, line 2 only of the first
+			const hasSymbols = [3, 2].map(line => {
+				editor.setPosition(new Position(line, 1));
+				return ctxHasSymbols.getValue(instantiationService.get(IContextKeyService));
+			});
 
-			assert.deepStrictEqual({ before, after: hasSymbols() }, { before: true, after: false });
-			references.dispose();
+			assert.deepStrictEqual(hasSymbols, [true, false]);
 		});
 	});
 });
