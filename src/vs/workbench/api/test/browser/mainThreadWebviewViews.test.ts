@@ -21,12 +21,23 @@ import { SingleProxyRPCProtocol } from '../common/testRPCProtocol.js';
 suite('MainThreadWebviewsViews', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	async function resolveView() {
-		const calls: string[] = [];
+	function createView() {
 		const onDidChangeVisibility = store.add(new Emitter<boolean>());
 		const onDispose = store.add(new Emitter<void>());
+		const webviewView = new class extends mock<WebviewView>() {
+			override webview = new (mock<IOverlayWebview>())();
+			override onDidChangeVisibility = onDidChangeVisibility.event;
+			override onDispose = onDispose.event;
+			override dispose() { }
+		};
+		return { onDidChangeVisibility, onDispose, webviewView };
+	}
+
+	async function resolveViews() {
+		const calls: string[] = [];
+		const views = [createView(), createView()];
 		const webviewViewService = store.add(new WebviewViewService());
-		const views = store.add(new MainThreadWebviewsViews(
+		const mainThreadViews = store.add(new MainThreadWebviewsViews(
 			SingleProxyRPCProtocol(new class extends mock<ExtHostWebviewViewsShape>() {
 				override async $resolveWebviewView() { calls.push('resolve'); }
 				override $onDidChangeWebviewViewVisibility(_handle: string, visible: boolean) { calls.push(`visible: ${visible}`); }
@@ -38,36 +49,30 @@ suite('MainThreadWebviewsViews', () => {
 			NullTelemetryService,
 			webviewViewService,
 		));
-		views.$registerWebviewViewProvider({ id: new ExtensionIdentifier('publisher.extension'), location: URI.file('/extension') }, 'test', { serializeBuffersForPostMessage: false });
-		await webviewViewService.resolve('test', new class extends mock<WebviewView>() {
-			override webview = new class extends mock<IOverlayWebview>() {
-				override state = undefined;
-				override options = {};
-			};
-			override title = undefined;
-			override onDidChangeVisibility = onDidChangeVisibility.event;
-			override onDispose = onDispose.event;
-			override dispose() { }
-		}, CancellationToken.None);
-		return { calls, onDidChangeVisibility, onDispose, views };
+		mainThreadViews.$registerWebviewViewProvider({ id: new ExtensionIdentifier('publisher.extension'), location: URI.file('/extension') }, 'test', { serializeBuffersForPostMessage: false });
+		for (const { webviewView } of views) {
+			await webviewViewService.resolve('test', webviewView, CancellationToken.None);
+		}
+		return { calls, mainThreadViews, views };
 	}
 
 	test('removes the listeners from the view when the extension host is stopped', async () => {
-		const { onDidChangeVisibility, onDispose, views } = await resolveView();
-		assert.deepStrictEqual([onDidChangeVisibility.hasListeners(), onDispose.hasListeners()], [true, true]);
+		const { mainThreadViews, views: [view] } = await resolveViews();
+		assert.deepStrictEqual([view.onDidChangeVisibility.hasListeners(), view.onDispose.hasListeners()], [true, true]);
 
-		views.dispose();
+		mainThreadViews.dispose();
 
-		assert.deepStrictEqual([onDidChangeVisibility.hasListeners(), onDispose.hasListeners()], [false, false]);
+		assert.deepStrictEqual([view.onDidChangeVisibility.hasListeners(), view.onDispose.hasListeners()], [false, false]);
 	});
 
 	test('forwards view events until the view is disposed', async () => {
-		const { calls, onDidChangeVisibility, onDispose } = await resolveView();
+		const { calls, views: [view, otherView] } = await resolveViews();
 
-		onDidChangeVisibility.fire(false);
-		onDispose.fire();
-		onDidChangeVisibility.fire(true);
+		view.onDidChangeVisibility.fire(false);
+		view.onDispose.fire();
+		view.onDidChangeVisibility.fire(true);
+		otherView.onDidChangeVisibility.fire(false);
 
-		assert.deepStrictEqual(calls, ['resolve', 'visible: false', 'dispose']);
+		assert.deepStrictEqual(calls, ['resolve', 'resolve', 'visible: false', 'dispose', 'visible: false']);
 	});
 });
