@@ -15,7 +15,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IMenuService } from '../../../../../platform/actions/common/actions.js';
+import { IMenuService, MenuItemAction } from '../../../../../platform/actions/common/actions.js';
 import { IClipboardService } from '../../../../../platform/clipboard/common/clipboardService.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
@@ -76,6 +76,21 @@ suite('IssueFormService', () => {
 		instantiationService.stub(IWorkbenchGitHubService, {});
 		return instantiationService;
 	}
+
+	test('runs the reporter action of the extension without creating a menu, and returns nothing when the extension has none', async () => {
+		const instantiationService = createInstantiationService();
+		const data = upcastPartial<IssueReporterData>({ extensionId: 'publisher.extension' });
+		const action = upcastPartial<MenuItemAction>({
+			item: { id: 'report', title: 'Report', source: { id: 'publisher.extension', title: 'Extension' } },
+			run: () => service.openReporter(data),
+		});
+		instantiationService.stub(IMenuService, { getMenuActions: () => [['', [action]]] });
+		const service = store.add(instantiationService.createInstance(IssueFormService));
+
+		const results = [await service.sendReporterMenu('publisher.extension'), await service.sendReporterMenu('publisher.other')];
+
+		assert.deepStrictEqual(results, [data, undefined]);
+	});
 
 	function createSearchService(search: IGitHubAnonymousClient['search']['issues']) {
 		const instantiationService = createInstantiationService();

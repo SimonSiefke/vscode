@@ -574,10 +574,7 @@ export class IssueFormService extends Disposable implements IIssueFormService {
 	}
 
 	async sendReporterMenu(extensionId: string): Promise<IssueReporterData | undefined> {
-		const menu = this.menuService.createMenu(MenuId.IssueReporter, this.contextKeyService);
-
-		// render menu and dispose
-		const actions = menu.getActions({ renderShortTitle: true }).flatMap(entry => entry[1]);
+		const actions = this.menuService.getMenuActions(MenuId.IssueReporter, this.contextKeyService, { renderShortTitle: true }).flatMap(entry => entry[1]);
 		for (const action of actions) {
 			try {
 				if (action.item && 'source' in action.item && action.item.source?.id.toLowerCase() === extensionId.toLowerCase()) {
@@ -594,9 +591,8 @@ export class IssueFormService extends Disposable implements IIssueFormService {
 			return undefined;
 		}
 
-		// we found the extension, now we clean up the menu and remove it from the set. This is to ensure that we do duplicate extension identifiers
+		// we found the extension, now we remove it from the set. This is to ensure that we do duplicate extension identifiers
 		this.extensionIdentifierSet.delete(new ExtensionIdentifier(extensionId));
-		menu.dispose();
 
 		const result = this.currentData;
 
