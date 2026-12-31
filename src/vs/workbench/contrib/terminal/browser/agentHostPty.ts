@@ -238,6 +238,12 @@ export class AgentHostPty extends BasePty implements ITerminalChildProcess {
 
 			const state = subscription.value as TerminalState;
 
+			// The hidden terminal of a command closes at once. Replaying into it would hide the stored output in the chat.
+			if (this._options?.attachOnly && state.lifecycle.status === TerminalLifecycleStatus.Exited) {
+				this._exitAndDispose(undefined);
+				return undefined;
+			}
+
 			// 4. Replay any existing content from the snapshot
 			this._supportsCommandDetection = state.supportsCommandDetection === true;
 			if (this._supportsCommandDetection) {
@@ -257,16 +263,8 @@ export class AgentHostPty extends BasePty implements ITerminalChildProcess {
 			// 6. Signal that the process is ready
 			this._signalReady();
 
-			// 7. Wire up action listener for streaming updates via the subscription
-			store.add(subscription.onDidApplyAction(envelope => {
-				this._handleAction(envelope);
-			}));
-
-			// 8. A terminal that already exited does not report its exit again.
-			// Attaching late is not a failed launch, so leave out the exit code.
-			if (state.lifecycle.status === TerminalLifecycleStatus.Exited) {
-				this._exitAndDispose(this._options?.attachOnly ? undefined : state.lifecycle.exitCode);
-			}
+			// 7. Follow streaming updates via the subscription
+			this._followTerminal(subscription, store);
 
 			return undefined;
 		} catch (err) {
@@ -297,6 +295,22 @@ export class AgentHostPty extends BasePty implements ITerminalChildProcess {
 		const title = getProcessTitle(hostTitle);
 		this._properties.title = title;
 		this.handleDidChangeProperty({ type: ProcessPropertyType.Title, value: title });
+	}
+
+	/** Applies updates of the terminal until it exits. An exit that happened before attaching or while the connection was lost is only part of the snapshot. */
+	private _followTerminal(subscription: IAgentSubscription<TerminalState>, store: DisposableStore): void {
+		store.add(subscription.onDidApplyAction(envelope => this._handleAction(envelope)));
+		const exitIfExited = (state: TerminalState) => {
+			if (state.lifecycle.status === TerminalLifecycleStatus.Exited) {
+				this._requestHostTerminalDisposal();
+				// Attaching late is not a failed launch, so leave out the exit code
+				this._exitAndDispose(this._options?.attachOnly ? undefined : state.lifecycle.exitCode);
+			}
+		};
+		if (subscription.onDidApplySnapshot) {
+			store.add(subscription.onDidApplySnapshot(exitIfExited));
+		}
+		exitIfExited(subscription.value as TerminalState);
 	}
 
 	private _handleAction(envelope: ActionEnvelope): void {
@@ -420,6 +434,10 @@ export class AgentHostPty extends BasePty implements ITerminalChildProcess {
 		try {
 			const subscription = store.add(connection.getSubscription(StateComponents.Terminal, this._terminalUri, 'AgentHostPty')).object;
 			this._subscription.value = store;
+			// The host no longer has the terminal, so its exit is not reported
+			if (this._options?.attachOnly && subscription.onDidError) {
+				store.add(subscription.onDidError(() => this._exitAndDispose(undefined)));
+			}
 			return { subscription, store };
 		} catch (error) {
 			store.dispose();
@@ -637,15 +655,8 @@ export class AgentHostPty extends BasePty implements ITerminalChildProcess {
 			}
 			this._signalReady();
 
-			// Wire up action listener for streaming updates
-			subscriptionStore.add(subscription.onDidApplyAction(envelope => {
-				this._handleAction(envelope);
-			}));
-
-			// The terminal can exit while the connection is lost
-			if (state.lifecycle.status === TerminalLifecycleStatus.Exited) {
-				this._exitAndDispose(state.lifecycle.exitCode);
-			}
+			// Follow streaming updates
+			this._followTerminal(subscription, subscriptionStore);
 
 			return true;
 		} catch (err) {
