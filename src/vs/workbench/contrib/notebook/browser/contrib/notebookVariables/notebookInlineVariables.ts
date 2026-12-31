@@ -97,6 +97,10 @@ export class NotebookInlineVariablesController extends Disposable implements INo
 			return;
 		}
 
+		if (!this.notebookEditor.textModel?.uri || !isEqual(this.notebookEditor.textModel.uri, event.notebook)) {
+			return;
+		}
+
 		const cell = this.notebookEditor.getCellByHandle(event.cellHandle);
 		if (!cell) {
 			return;
@@ -114,10 +118,6 @@ export class NotebookInlineVariablesController extends Disposable implements INo
 
 		if (this.debugService.state !== State.Inactive) {
 			this._clearNotebookInlineDecorations();
-			return;
-		}
-
-		if (!this.notebookEditor.textModel?.uri || !isEqual(this.notebookEditor.textModel.uri, event.notebook)) {
 			return;
 		}
 
@@ -341,7 +341,7 @@ export class NotebookInlineVariablesController extends Disposable implements INo
 			});
 		}
 
-		if (token.isCancellationRequested || this.notebookEditor.getCellByHandle(cell.handle) !== cell) {
+		if (token.isCancellationRequested) {
 			return; // a newer request is running or the cell was removed in the meantime
 		}
 

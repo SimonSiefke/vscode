@@ -4,10 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import * as sinon from 'sinon';
 import { DeferredPromise, timeout } from '../../../../../../base/common/async.js';
-import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter } from '../../../../../../base/common/event.js';
-import { mock } from '../../../../../../base/test/common/mock.js';
+import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { Range } from '../../../../../../editor/common/core/range.js';
 import { InlineValue } from '../../../../../../editor/common/languages.js';
@@ -20,74 +20,55 @@ import { TestInstantiationService } from '../../../../../../platform/instantiati
 import { IDebugService, State } from '../../../../debug/common/debug.js';
 import { NotebookInlineVariablesController } from '../../../browser/contrib/notebookVariables/notebookInlineVariables.js';
 import { IActiveNotebookEditorDelegate } from '../../../browser/notebookBrowser.js';
-import { CodeCellViewModel } from '../../../browser/viewModel/codeCellViewModel.js';
-import { NotebookViewModel } from '../../../browser/viewModel/notebookViewModelImpl.js';
 import { CellEditType, CellKind, NotebookSetting } from '../../../common/notebookCommon.js';
-import { ICellExecutionStateChangedEvent, IExecutionStateChangedEvent, INotebookExecutionStateService, NotebookExecutionType } from '../../../common/notebookExecutionStateService.js';
+import { ICellExecutionStateChangedEvent, INotebookExecutionStateService, NotebookExecutionType } from '../../../common/notebookExecutionStateService.js';
 import { INotebookKernelService } from '../../../common/notebookKernelService.js';
-import { setupInstantiationService, TestNotebookExecutionStateService, withTestNotebook } from '../testNotebookEditor.js';
+import { MockNotebookCell, setupInstantiationService, withTestNotebook } from '../testNotebookEditor.js';
 
 suite('NotebookInlineVariablesController', () => {
 
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
+	const cells: MockNotebookCell[] = [['x = 1', 'python', CellKind.Code]];
 
 	let instantiationService: TestInstantiationService;
-	let onDidChangeExecution: Emitter<ICellExecutionStateChangedEvent | IExecutionStateChangedEvent>;
+	let onDidChangeExecution: Emitter<ICellExecutionStateChangedEvent>;
 	let values: DeferredPromise<InlineValue[]>;
-	let token: CancellationToken | undefined;
 
 	setup(() => {
 		instantiationService = setupInstantiationService(disposables);
-		const executionEmitter = onDidChangeExecution = disposables.add(new Emitter());
-		instantiationService.stub(INotebookExecutionStateService, new class extends TestNotebookExecutionStateService {
-			override onDidChangeExecution = executionEmitter.event;
-		});
-		instantiationService.stub(IDebugService, new class extends mock<IDebugService>() {
-			override get state() { return State.Inactive; }
-		});
-		instantiationService.stub(INotebookKernelService, new class extends mock<INotebookKernelService>() {
-			override getMatchingKernel() { return { selected: undefined, suggestions: [], all: [], hidden: [] }; }
-		});
-		(instantiationService.get(IConfigurationService) as TestConfigurationService).setUserConfiguration(NotebookSetting.notebookInlineValues, 'auto');
+		onDidChangeExecution = disposables.add(new Emitter());
+		instantiationService.stub(INotebookExecutionStateService, 'onDidChangeExecution', onDidChangeExecution.event);
+		instantiationService.stub(IDebugService, { state: State.Inactive });
+		instantiationService.stub(INotebookKernelService, { getMatchingKernel: () => ({ selected: undefined, suggestions: [], all: [], hidden: [] }) });
+		instantiationService.stub(IConfigurationService, new TestConfigurationService({ [NotebookSetting.notebookInlineValues]: 'auto' }));
 
 		values = new DeferredPromise();
-		token = undefined;
 		const languageFeaturesService = new LanguageFeaturesService();
 		disposables.add(languageFeaturesService.inlineValuesProvider.register('*', {
-			provideInlineValues: (_model, _viewPort, _context, requestToken) => {
-				token = requestToken;
-				return values.p;
-			}
+			provideInlineValues: () => values.p
 		}));
 		instantiationService.stub(ILanguageFeaturesService, languageFeaturesService);
 	});
 
-	/** Runs the only cell of a notebook and returns the ids of its decorations. */
-	async function runCell(editor: IActiveNotebookEditorDelegate, viewModel: NotebookViewModel): Promise<ReadonlySet<string>> {
+	/** Creates the controller and returns a function that lists, for each change of the decorations of the only cell, whether values were added. */
+	function setupCell(editor: IActiveNotebookEditorDelegate): () => boolean[] {
 		disposables.add(instantiationService.createInstance(NotebookInlineVariablesController, editor));
-		const cell = viewModel.viewCells[0] as CodeCellViewModel;
-		cell.model.textModel = disposables.add(createTextModel('x = 1'));
-		cell.resolveTextModel = async () => cell.model.textModel!;
+		const cell = editor.cellAt(0);
+		const model = cell.model.textModel = disposables.add(createTextModel('x = 1'));
+		cell.resolveTextModel = async () => model;
+		const setDecorations = sinon.spy(cell, 'deltaModelDecorations');
+		return () => setDecorations.args.map(([, added]) => added.length > 0);
+	}
 
-		const decorations = new Set<string>();
-		const deltaModelDecorations = cell.deltaModelDecorations.bind(cell);
-		cell.deltaModelDecorations = (oldDecorations, newDecorations) => {
-			oldDecorations.forEach(id => decorations.delete(id));
-			const ids = deltaModelDecorations(oldDecorations, newDecorations);
-			ids.forEach(id => decorations.add(id));
-			return ids;
-		};
-
+	async function runCell(editor: IActiveNotebookEditorDelegate, notebook = editor.textModel.uri): Promise<void> {
 		onDidChangeExecution.fire({
 			type: NotebookExecutionType.cell,
-			cellHandle: cell.handle,
-			notebook: editor.textModel.uri,
+			cellHandle: editor.cellAt(0).handle,
+			notebook,
 			affectsNotebook: () => true,
-			affectsCell: () => true,
-			changed: undefined
+			affectsCell: () => true
 		});
 		await timeout(0);
-		return decorations;
 	}
 
 	function deleteCell(editor: IActiveNotebookEditorDelegate): void {
@@ -100,27 +81,48 @@ suite('NotebookInlineVariablesController', () => {
 	}
 
 	test('the inline values of a deleted cell are removed', async () => {
-		await withTestNotebook([['x = 1', 'python', CellKind.Code, [], {}]], async (editor, viewModel) => {
-			const decorations = await runCell(editor, viewModel);
+		await withTestNotebook(cells, async editor => {
+			const getChanges = setupCell(editor);
+			await runCell(editor);
 			await resolveValues();
-			const before = { hasDecorations: decorations.size > 0, isCancelled: token?.isCancellationRequested };
 			deleteCell(editor);
 
-			assert.deepStrictEqual(
-				{ before, after: { hasDecorations: decorations.size > 0, isCancelled: token?.isCancellationRequested } },
-				{ before: { hasDecorations: true, isCancelled: false }, after: { hasDecorations: false, isCancelled: true } }
-			);
+			// every run first clears the old values
+			assert.deepStrictEqual(getChanges(), [false, true, false]);
 		}, instantiationService);
 	});
 
 	test('inline values that arrive after the cell was deleted are ignored', async () => {
-		await withTestNotebook([['x = 1', 'python', CellKind.Code, [], {}]], async (editor, viewModel) => {
-			const decorations = await runCell(editor, viewModel);
-			const wasRequested = !!token;
+		await withTestNotebook(cells, async editor => {
+			const getChanges = setupCell(editor);
+			await runCell(editor);
 			deleteCell(editor);
 			await resolveValues();
 
-			assert.deepStrictEqual({ wasRequested, decorations: [...decorations] }, { wasRequested: true, decorations: [] });
+			assert.deepStrictEqual(getChanges(), [false]);
+		}, instantiationService);
+	});
+
+	test('inline values of an older run are ignored', async () => {
+		await withTestNotebook(cells, async editor => {
+			const getChanges = setupCell(editor);
+			await runCell(editor);
+			await runCell(editor);
+			await resolveValues();
+
+			assert.deepStrictEqual(getChanges(), [false, false, true]);
+		}, instantiationService);
+	});
+
+	test('running a cell in another notebook does not cancel the request', async () => {
+		await withTestNotebook(cells, async editor => {
+			const getChanges = setupCell(editor);
+			await runCell(editor);
+			// cells of different notebooks can have the same handle
+			await runCell(editor, URI.parse('test:/other.ipynb'));
+			await resolveValues();
+
+			assert.deepStrictEqual(getChanges(), [false, true]);
 		}, instantiationService);
 	});
 });
