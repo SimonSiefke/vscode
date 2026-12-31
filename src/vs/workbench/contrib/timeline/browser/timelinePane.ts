@@ -14,7 +14,7 @@ import { debounce } from '../../../../base/common/decorators.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { FuzzyScore, createMatches } from '../../../../base/common/filters.js';
 import { Iterable } from '../../../../base/common/iterator.js';
-import { DisposableStore, IDisposable, Disposable } from '../../../../base/common/lifecycle.js';
+import { DisposableStore, IDisposable, Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { ILabelService } from '../../../../platform/label/common/label.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -1089,7 +1089,9 @@ export class TimelinePane extends ViewPane {
 			}
 		}));
 
-		this.tree = this.instantiationService.createInstance(WorkbenchObjectTree<TreeElement, FuzzyScore>, 'TimelinePane',
+		// Disposing the tree does not end an active edit, which would keep the next Timeline view from refreshing
+		this._register(toDisposable(() => this.timelineService.editable?.data.onFinish('', false)));
+		this.tree = this._register(this.instantiationService.createInstance(WorkbenchObjectTree<TreeElement, FuzzyScore>, 'TimelinePane',
 			this.$tree, new TimelineListVirtualDelegate(), [this.treeRenderer], {
 			identityProvider: new TimelineIdentityProvider(),
 			accessibilityProvider: {
@@ -1111,7 +1113,7 @@ export class TimelinePane extends ViewPane {
 			},
 			keyboardNavigationLabelProvider: new TimelineKeyboardNavigationLabelProvider(),
 			overrideStyles: this.getLocationBasedColors().listOverrideStyles,
-		});
+		}));
 
 		TimelineViewFocusedContext.bindTo(this.tree.contextKeyService);
 

@@ -21,7 +21,7 @@ import { IContextKeyService } from '../../../../../platform/contextkey/common/co
 import { IMenuService, MenuId } from '../../../../../platform/actions/common/actions.js';
 import { MenuService } from '../../../../../platform/actions/common/menuService.js';
 import { NullCommandService } from '../../../../../platform/commands/test/common/nullCommandService.js';
-import { ITimelineService, Timeline, TimelineEditable, TimelineItem, TimelineRequest, TimelineTriggerKind } from '../../common/timeline.js';
+import { ITimelineService, Timeline, TimelineEditable, TimelineItem, TimelinePaneId, TimelineRequest, TimelineTriggerKind } from '../../common/timeline.js';
 import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
 import { extUri, isEqual } from '../../../../../base/common/resources.js';
 import { toAction } from '../../../../../base/common/actions.js';
@@ -31,6 +31,7 @@ import { ITreeNode } from '../../../../../base/browser/ui/tree/tree.js';
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { TestThemeService } from '../../../../../platform/theme/test/common/testThemeService.js';
 import { DEFAULT_LABELS_CONTAINER, ResourceLabels } from '../../../../browser/labels.js';
+import { IViewContainerModel, IViewDescriptorService, ViewContainer, ViewContainerLocation } from '../../../../common/views.js';
 import { IDecoration, IDecorationsService } from '../../../../services/decorations/common/decorations.js';
 import { TestDecorationsService, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 
@@ -121,6 +122,38 @@ suite('TimelinePane', () => {
 			},
 		};
 	}
+
+	test('releases the tree and ends editing when the pane is disposed', () => {
+		const finished: boolean[] = [];
+		const instantiationService = workbenchInstantiationService(undefined, store);
+		instantiationService.stub(ITimelineService, upcastPartial<ITimelineService>({
+			onDidChangeProviders: Event.None,
+			onDidChangeTimeline: Event.None,
+			onDidChangeUri: Event.None,
+			onDidChangeEditable: Event.None,
+			getSources: () => [],
+			editable: { item: { source: 'B', handle: 'B|first' }, data: { validationMessage: () => null, onFinish: async (_value, success) => { finished.push(success); } } },
+		}));
+		instantiationService.stub(IViewDescriptorService, {
+			onDidChangeLocation: Event.None,
+			getViewLocationById: () => ViewContainerLocation.Sidebar,
+			getViewDescriptorById: () => null,
+			getViewContainerByViewId: () => upcastPartial<ViewContainer>({}),
+			getDefaultContainerById: () => null,
+			getViewContainerModel: () => upcastPartial<IViewContainerModel>({ onDidChangeContainerInfo: Event.None }),
+		});
+		const pane = store.add(instantiationService.createInstance(TimelinePane, { id: TimelinePaneId, title: 'Timeline' }));
+		pane.render();
+		const state = () => ({ hasTree: !!pane.element.querySelector('.monaco-list'), finished: [...finished] });
+		const rendered = state();
+
+		pane.dispose();
+
+		assert.deepStrictEqual({ rendered, disposed: state() }, {
+			rendered: { hasTree: true, finished: [] },
+			disposed: { hasTree: false, finished: [false] },
+		});
+	});
 
 	async function addPageableProvider(pane: TestTimelinePane, results: Map<string, Promise<Timeline | undefined>>) {
 		results.set('B', Promise.resolve({
