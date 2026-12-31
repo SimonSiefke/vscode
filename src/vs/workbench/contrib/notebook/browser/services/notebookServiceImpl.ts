@@ -10,7 +10,7 @@ import { Emitter, Event } from '../../../../../base/common/event.js';
 import * as glob from '../../../../../base/common/glob.js';
 import { Iterable } from '../../../../../base/common/iterator.js';
 import { Lazy } from '../../../../../base/common/lazy.js';
-import { Disposable, DisposableStore, IDisposable, IReference, toDisposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../../../base/common/map.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import { basename, isEqual } from '../../../../../base/common/resources.js';
@@ -28,7 +28,7 @@ import { INotebookEditorOptions } from '../notebookBrowser.js';
 import { NotebookDiffEditorInput } from '../../common/notebookDiffEditorInput.js';
 import { NotebookCellTextModel } from '../../common/model/notebookCellTextModel.js';
 import { NotebookTextModel } from '../../common/model/notebookTextModel.js';
-import { ACCESSIBLE_NOTEBOOK_DISPLAY_ORDER, CellUri, NotebookSetting, INotebookContributionData, INotebookExclusiveDocumentFilter, INotebookRendererInfo, INotebookTextModel, IOrderedMimeType, IResolvedNotebookEditorModel, IOutputDto, MimeTypeDisplayOrder, NotebookEditorPriority, NotebookRendererMatch, NOTEBOOK_DISPLAY_ORDER, RENDERER_EQUIVALENT_EXTENSIONS, RENDERER_NOT_AVAILABLE, NotebookExtensionDescription, INotebookStaticPreloadInfo, NotebookData } from '../../common/notebookCommon.js';
+import { ACCESSIBLE_NOTEBOOK_DISPLAY_ORDER, CellUri, NotebookSetting, INotebookContributionData, INotebookExclusiveDocumentFilter, INotebookRendererInfo, INotebookTextModel, IOrderedMimeType, IOutputDto, MimeTypeDisplayOrder, NotebookEditorPriority, NotebookRendererMatch, NOTEBOOK_DISPLAY_ORDER, RENDERER_EQUIVALENT_EXTENSIONS, RENDERER_NOT_AVAILABLE, NotebookExtensionDescription, INotebookStaticPreloadInfo, NotebookData } from '../../common/notebookCommon.js';
 import { NotebookEditorInput } from '../../common/notebookEditorInput.js';
 import { INotebookEditorModelResolverService } from '../../common/notebookEditorModelResolverService.js';
 import { NotebookOutputRendererInfo, NotebookStaticPreloadInfo } from '../../common/notebookOutputRenderer.js';
@@ -48,7 +48,6 @@ import { NotebookMultiDiffEditorInput } from '../diff/notebookMultiDiffEditorInp
 import { SnapshotContext } from '../../../../services/workingCopy/common/fileWorkingCopy.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../../base/common/errors.js';
-import { ICellRange } from '../../common/notebookRange.js';
 
 interface NotebookProviderInfoStoreMemento {
 	editors: NotebookProviderInfo[];
@@ -193,7 +192,7 @@ export class NotebookProviderInfoStore extends Disposable {
 					return resource.scheme === Schemas.untitled || resource.scheme === Schemas.vscodeNotebookCell || this._fileService.hasProvider(resource);
 				}
 			};
-			const notebookEditorInputFactory: EditorInputFactoryFunction = async ({ resource, options }) => {
+			const notebookEditorInputFactory: EditorInputFactoryFunction = async ({ resource, options }, group) => {
 				let data;
 				if (resource.scheme === Schemas.vscodeNotebookCellOutput) {
 					const outputUriData = CellUri.parseCellOutputUri(resource);
@@ -226,46 +225,23 @@ export class NotebookProviderInfoStore extends Disposable {
 					cellOptions = (options as INotebookEditorOptions | undefined)?.cellOptions;
 				}
 
-				let notebookOptions: INotebookEditorOptions;
-				let modelReference: IReference<IResolvedNotebookEditorModel> | undefined;
-
 				if (resource.scheme === Schemas.vscodeNotebookCellOutput) {
 					if (data?.handle === undefined || !data?.notebook) {
 						throw new Error('Invalid cell handle');
 					}
 
-					const cellUri = CellUri.generate(data.notebook, data.handle);
-
-					cellOptions = { resource: cellUri, options };
-
-					let notebook = this._instantiationService.invokeFunction(accessor => accessor.get(INotebookService).getNotebookTextModel(notebookUri));
-					if (!notebook) {
-						modelReference = await this._notebookEditorModelResolverService.resolve(notebookUri);
-						notebook = modelReference.object.notebook;
-					}
-					const cellIndex = Math.max(0, notebook.cells.findIndex(cell => cell.handle === data?.handle));
-
-					const cellIndexesToRanges: ICellRange[] = [{ start: cellIndex, end: cellIndex + 1 }];
-
-					notebookOptions = {
-						...options,
-						cellOptions,
-						viewState: undefined,
-						cellSelections: cellIndexesToRanges
-					};
-				} else {
-					notebookOptions = {
-						...options,
-						cellOptions,
-						viewState: undefined,
-					};
+					// the notebook editor selects and reveals the cell with this uri
+					cellOptions = { resource: CellUri.generate(notebookUri, data.handle), options };
 				}
-				const preferredResourceParam = cellOptions?.resource;
-				const editor = NotebookEditorInput.getOrCreate(this._instantiationService, notebookUri, preferredResourceParam, notebookProviderInfo.id);
-				if (modelReference) {
-					// keep the notebook until the editor is closed, so that opening the editor does not load it again
-					Event.once(editor.onWillDispose)(() => modelReference.dispose());
-				}
+
+				const notebookOptions: INotebookEditorOptions = {
+					...options,
+					cellOptions,
+					viewState: undefined,
+				};
+				// for a cell, use the input that the group already has, because the group would drop a second one without disposing it
+				const existingEditor = data && group.editors.find(candidate => candidate instanceof NotebookEditorInput && candidate.viewType === notebookProviderInfo.id && isEqual(candidate.resource, notebookUri));
+				const editor = existingEditor ?? NotebookEditorInput.getOrCreate(this._instantiationService, notebookUri, cellOptions?.resource, notebookProviderInfo.id);
 				return { editor, options: notebookOptions };
 			};
 
