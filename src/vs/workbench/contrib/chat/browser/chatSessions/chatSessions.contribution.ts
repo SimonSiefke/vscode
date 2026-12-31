@@ -8,9 +8,11 @@ import { AsyncIterableProducer, raceCancellation, raceCancellationError, RunOnce
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
+import { Iterable } from '../../../../../base/common/iterator.js';
 import { combinedDisposable, Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ResourceMap, ResourceSet } from '../../../../../base/common/map.js';
 import { Schemas } from '../../../../../base/common/network.js';
+import { equals } from '../../../../../base/common/objects.js';
 import * as resources from '../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { URI, UriComponents } from '../../../../../base/common/uri.js';
@@ -1500,12 +1502,20 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 					options.set(group.id, selected);
 				}
 			}
+			const onWillDispose = new Emitter<void>();
 			session = {
 				sessionResource: sessionResource,
-				onWillDispose: Event.None,
+				onWillDispose: onWillDispose.event,
 				history: [],
 				options: options.size > 0 ? options : undefined,
-				dispose: () => { }
+				dispose: () => {
+					// Only types with option groups have options that are needed again
+					if (newSessionOptionGroups && this._isDraftNeededAfterDispose(sessionResource, options)) {
+						return;
+					}
+					onWillDispose.fire();
+					onWillDispose.dispose();
+				}
 			};
 		} else {
 			this._logService.trace(`[ChatSessionsService] getOrCreateChatSession: resolving content from provider '${resolvedType}' for ${sessionResource.toString()}`);
@@ -1596,7 +1606,7 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 	}
 
 	public getSessionOptions(sessionResource: URI): Map<string, string> | undefined {
-		const session = this._sessions.get(this._resolveResource(sessionResource));
+		const session = this._getOptionsEntry(sessionResource);
 		if (!session) {
 			return undefined;
 		}
@@ -1608,7 +1618,7 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 	}
 
 	public getSessionOption(sessionResource: URI, optionId: string): string | IChatSessionProviderOptionItem | undefined {
-		const session = this._sessions.get(this._resolveResource(sessionResource));
+		const session = this._getOptionsEntry(sessionResource);
 		return session?.getOption(optionId);
 	}
 
@@ -1617,7 +1627,7 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 	}
 
 	public updateSessionOptions(sessionResource: URI, updates: ReadonlyChatSessionOptionsMap): boolean {
-		const session = this._sessions.get(this._resolveResource(sessionResource));
+		const session = this._getOptionsEntry(sessionResource);
 		if (!session) {
 			return false;
 		}
@@ -1644,6 +1654,23 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 	 */
 	private _resolveResource(resource: URI): URI {
 		return this._resourceAliases.get(resource) ?? resource;
+	}
+
+	/** Returns the entry with the options of a session: the one of its draft or, when that is gone, its own. */
+	private _getOptionsEntry(resource: URI): ContributedChatSessionData | undefined {
+		return this._sessions.get(this._resolveResource(resource)) ?? this._sessions.get(resource);
+	}
+
+	/**
+	 * The options of a draft are only stored in its entry. The real session made from it reads them there, see
+	 * {@link registerSessionResourceAlias}, and changed options are needed when the same draft is loaded again.
+	 */
+	private _isDraftNeededAfterDispose(resource: URI, initialOptions: ReadonlyChatSessionOptionsMap): boolean {
+		const options = this.getSessionOptions(resource);
+		return !!options && (
+			Iterable.some(this._resourceAliases.values(), untitled => resources.isEqual(untitled, resource))
+			|| !equals(ChatSessionOptionsMap.toStrValueArray(options), ChatSessionOptionsMap.toStrValueArray(initialOptions))
+		);
 	}
 
 	public registerSessionResourceAlias(untitledResource: URI, realResource: URI): void {

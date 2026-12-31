@@ -1522,6 +1522,25 @@ suite('ChatSessionsService - session resolution', () => {
 		});
 	});
 
+	test('forgets an untitled session when it is disposed, unless its options were changed', async () => {
+		const type = 'disposed-untitled';
+		const model = { id: 'model-1', name: 'Model 1' };
+		service.setOptionGroupsForSessionType(type, 0, [{ id: 'model', name: 'Model', items: [model] }]);
+		store.add(service.registerChatSessionContentProvider(type, {
+			provideChatSessionContent: async () => { throw new Error('unexpected'); },
+		}));
+		const unchanged = URI.from({ scheme: type, path: '/untitled-1' });
+		const changed = URI.from({ scheme: type, path: '/untitled-2' });
+		const sessions = [await service.getOrCreateChatSession(unchanged, CancellationToken.None), await service.getOrCreateChatSession(changed, CancellationToken.None)];
+		service.setSessionOption(unchanged, 'model', { ...model }); // the extension host sends copies
+		service.setSessionOption(changed, 'model', 'model-2');
+
+		const getOptions = () => [unchanged, changed].map(resource => service.getSessionOption(resource, 'model'));
+		const before = getOptions();
+		sessions.forEach(session => session.dispose());
+		assert.deepStrictEqual({ before, after: getOptions() }, { before: [model, 'model-2'], after: [undefined, 'model-2'] });
+	});
+
 	test('reacquires an untitled session while cancelled input-state resolution is still pending', async () => {
 		const type = 'cancelled-untitled-options';
 		const resource = URI.from({ scheme: type, path: '/untitled-saved' });
@@ -2150,18 +2169,13 @@ suite('ChatSessionsService - untitled↔real session aliases', () => {
 
 	test('options selected before first send survive disposal of the untitled session', async () => {
 		const type = untitled.scheme;
-		store.add(service.registerChatSessionContribution({ type, name: type, displayName: type, description: '' }));
+		service.setOptionGroupsForSessionType(type, 0, [{ id: 'model', name: 'Model', items: [{ id: 'haiku', name: 'Haiku' }] }]);
 		store.add(service.registerChatSessionContentProvider(type, {
-			provideChatSessionContent: (resource: URI) => Promise.resolve({
-				sessionResource: resource,
-				history: [],
-				onWillDispose: Event.None,
-				dispose: () => { },
-			}),
+			provideChatSessionContent: async resource => ({ sessionResource: resource, history: [], onWillDispose: Event.None, dispose: () => { } }),
 		}));
 
 		// Create the untitled session entry and record a user option selection on it.
-		await service.getOrCreateChatSession(untitled, CancellationToken.None);
+		const draft = await service.getOrCreateChatSession(untitled, CancellationToken.None);
 		service.setSessionOption(untitled, 'model', 'sonnet');
 
 		// Materialize: register the inverse alias, load the real session, publish
@@ -2170,14 +2184,42 @@ suite('ChatSessionsService - untitled↔real session aliases', () => {
 		await service.getOrCreateChatSession(real, CancellationToken.None);
 		service.setMaterializedSessionResource(untitled, real);
 
-		// The real session resolves the option through the inverse alias.
-		assert.strictEqual(service.getSessionOption(real, 'model'), 'sonnet');
-
 		// Disposing the untitled model clears only the forward mapping; the inverse
 		// alias is intentionally kept, so the real session keeps resolving the
 		// option to the untitled entry.
 		service.clearMaterializedSessionResource(untitled);
-		assert.strictEqual(service.getSessionOption(real, 'model'), 'sonnet');
+		draft.dispose();
+		const selected = service.getSessionOption(real, 'model');
+		const changed = service.setSessionOption(real, 'model', 'opus');
+		assert.deepStrictEqual({ selected, changed, current: service.getSessionOption(real, 'model') }, { selected: 'sonnet', changed: true, current: 'opus' });
+	});
+
+	test('options of an unchanged untitled session survive its disposal after the first send', async () => {
+		const model = { id: 'haiku', name: 'Haiku' };
+		service.setOptionGroupsForSessionType(untitled.scheme, 0, [{ id: 'model', name: 'Model', items: [model] }]);
+		store.add(service.registerChatSessionContentProvider(untitled.scheme, {
+			provideChatSessionContent: async () => { throw new Error('unexpected'); },
+		}));
+		const draft = await service.getOrCreateChatSession(untitled, CancellationToken.None);
+		service.registerSessionResourceAlias(untitled, real);
+		draft.dispose();
+		assert.strictEqual(service.getSessionOption(real, 'model'), model);
+	});
+
+	test('a real session uses its own options when its untitled session has no option groups', async () => {
+		const type = 'agent-host-test';
+		const draftResource = untitled.with({ scheme: type });
+		const realResource = real.with({ scheme: type });
+		store.add(service.registerChatSessionContentProvider(type, {
+			provideChatSessionContent: async resource => ({ sessionResource: resource, history: [], onWillDispose: Event.None, dispose: () => { } }),
+		}));
+		const draft = await service.getOrCreateChatSession(draftResource, CancellationToken.None);
+		service.registerSessionResourceAlias(draftResource, realResource);
+		await service.getOrCreateChatSession(realResource, CancellationToken.None);
+		service.setSessionOption(realResource, 'permissionLevel', 'default'); // stored in the entry of the untitled session
+		draft.dispose();
+		service.setSessionOption(realResource, 'model', 'sonnet');
+		assert.deepStrictEqual([...service.getSessionOptions(realResource) ?? []], [['model', 'sonnet']]);
 	});
 });
 
