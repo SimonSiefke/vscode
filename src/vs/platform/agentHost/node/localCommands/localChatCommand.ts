@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Event } from '../../../../base/common/event.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { StopWatch } from '../../../../base/common/stopwatch.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -45,6 +46,8 @@ export interface ILocalChatCommandRequest {
 export interface ILocalChatCommandContext {
 	readonly logService: ILogService;
 	readonly terminalManager: IAgentHostTerminalManager;
+	/** Fires when a session is permanently deleted, not when it is only evicted from memory. */
+	readonly onDidDeleteSession: Event<ProtocolURI>;
 	/** Dispatch a server-originated action on a channel. */
 	dispatch(channel: ProtocolURI, action: StateAction): void;
 	/** Read the merged session/chat state for a session or chat channel. */
@@ -173,6 +176,7 @@ export class AgentHostLocalCommands extends Disposable {
 		const context: ILocalChatCommandContext = {
 			logService: this._logService,
 			terminalManager: this._terminalManager,
+			onDidDeleteSession: this._stateManager.onDidDeleteSession,
 			dispatch: (channel, action) => this._stateManager.dispatchServerAction(channel, action),
 			getState: channel => this._stateManager.getSessionState(channel),
 			getOwner: channel => this._ownerOf(channel),

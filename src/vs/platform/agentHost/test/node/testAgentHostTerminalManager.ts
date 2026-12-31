@@ -57,7 +57,7 @@ export class TestAgentHostTerminalManager extends Disposable implements IAgentHo
 	}
 	createAltBufferPromise(): Promise<void> { return new Promise<void>(() => { }); }
 	getContent(): string | undefined { return undefined; }
-	getClaim(): TerminalClaim | undefined { return undefined; }
+	getClaim(uri: string): TerminalClaim | undefined { return this.created.find(params => params.channel === uri)?.claim; }
 	hasTerminal(): boolean { return false; }
 	supportsCommandDetection(): boolean { return this.commandDetectionSupported; }
 	disposeTerminal(uri: string): void {

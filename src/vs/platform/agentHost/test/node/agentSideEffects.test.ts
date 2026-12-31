@@ -3501,6 +3501,43 @@ suite('AgentSideEffects', () => {
 			assert.ok(terminalManager.sentTexts.some(s => s.data.includes('echo hi')));
 		});
 
+		test('keeps the terminal when the session is evicted and disposes it when the session is deleted', async () => {
+			setupSession('file:///work');
+			const terminalManager = disposables.add(new TestAgentHostTerminalManager());
+			const bangSideEffects = createBangSideEffects(terminalManager);
+			const action: ChatAction = chatTurnStarted('turn-1', '!echo hi', '2025-01-01T00:00:00.000Z');
+			stateManager.dispatchClientAction(defaultChatUri, action, { clientId: 'test', clientSeq: 1 });
+			bangSideEffects.handleAction(defaultChatUri, action);
+			await terminalManager.commandFinishedListenerRegistered.p;
+			terminalManager.fireCommandFinished({ commandId: '1', command: 'echo hi', exitCode: 0, output: 'hi\n' });
+			await waitForState(stateManager, () => stateManager.getActiveTurnId(sessionUri.toString()) === undefined ? true : undefined);
+
+			stateManager.removeSession(sessionUri.toString());
+			const disposedByEviction = [...terminalManager.disposedTerminals];
+			stateManager.deleteSession(sessionUri.toString());
+
+			assert.deepStrictEqual({ disposedByEviction, disposedByDeletion: terminalManager.disposedTerminals }, {
+				disposedByEviction: [],
+				disposedByDeletion: [terminalManager.created[0].channel],
+			});
+		});
+
+		test('disposes the terminal without running the command when the session is deleted while the terminal is created', async () => {
+			setupSession('file:///work');
+			const terminalManager = disposables.add(new TestAgentHostTerminalManager());
+			const bangSideEffects = createBangSideEffects(terminalManager);
+			disposables.add(terminalManager.onDidCreateTerminal(() => stateManager.deleteSession(sessionUri.toString())));
+			const action: ChatAction = chatTurnStarted('turn-1', '!echo hi', '2025-01-01T00:00:00.000Z');
+			stateManager.dispatchClientAction(defaultChatUri, action, { clientId: 'test', clientSeq: 1 });
+			bangSideEffects.handleAction(defaultChatUri, action);
+			await timeout(0);
+
+			assert.deepStrictEqual({ disposed: terminalManager.disposedTerminals, sent: terminalManager.sentTexts }, {
+				disposed: [terminalManager.created[0].channel],
+				sent: [],
+			});
+		});
+
 		test('forwards an agent-originated ! message to the agent without creating a terminal', async () => {
 			setupSession();
 			const terminalManager = disposables.add(new TestAgentHostTerminalManager());

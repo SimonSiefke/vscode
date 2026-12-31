@@ -27,7 +27,7 @@ export class BangLocalCommand extends Disposable implements ILocalChatCommand {
 	readonly name = 'bang';
 	readonly recordsLocalTurn = true;
 
-	/** Terminals kept alive for transcript output; disposed with this command. */
+	/** Terminals kept alive for transcript output; disposed with the session that owns them, or with this command. */
 	private readonly _terminals = new Set<string>();
 
 	constructor(private readonly _context: ILocalChatCommandContext) {
@@ -37,6 +37,16 @@ export class BangLocalCommand extends Disposable implements ILocalChatCommand {
 				this._context.terminalManager.disposeTerminal(terminalUri);
 			}
 			this._terminals.clear();
+		}));
+		this._register(this._context.onDidDeleteSession(session => {
+			for (const terminalUri of this._terminals) {
+				// The claim names the current owner, also after the chat moved to another session.
+				const claim = this._context.terminalManager.getClaim(terminalUri);
+				if (claim?.kind === TerminalClaimKind.Session && claim.session === session) {
+					this._terminals.delete(terminalUri);
+					this._context.terminalManager.disposeTerminal(terminalUri);
+				}
+			}
 		}));
 	}
 
@@ -107,6 +117,11 @@ export class BangLocalCommand extends Disposable implements ILocalChatCommand {
 			};
 			const params: CreateTerminalParams = { channel: terminalUri, claim, name: displayName, cwd };
 			await ctx.terminalManager.createTerminal(params, { shell: shellPath, preventShellHistory: true, nonInteractive: true });
+			if (!ctx.getState(turnChannel)) {
+				// The chat was deleted while the shell started, so nothing else would dispose the terminal.
+				ctx.terminalManager.disposeTerminal(terminalUri);
+				return;
+			}
 			terminalCreated = true;
 			this._terminals.add(terminalUri);
 
