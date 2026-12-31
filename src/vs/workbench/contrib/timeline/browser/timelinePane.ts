@@ -14,7 +14,7 @@ import { debounce } from '../../../../base/common/decorators.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { FuzzyScore, createMatches } from '../../../../base/common/filters.js';
 import { Iterable } from '../../../../base/common/iterator.js';
-import { DisposableStore, IDisposable, Disposable } from '../../../../base/common/lifecycle.js';
+import { DisposableStore, IDisposable, Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { ILabelService } from '../../../../platform/label/common/label.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -1089,6 +1089,9 @@ export class TimelinePane extends ViewPane {
 			}
 		}));
 
+		// Disposing the tree removes the input box of an edited item without ending the edit, and
+		// an edit that never ends keeps the next Timeline view from refreshing
+		this._register(toDisposable(() => this.timelineService.editable?.data.onFinish('', false)));
 		this.tree = this._register(this.instantiationService.createInstance(WorkbenchObjectTree<TreeElement, FuzzyScore>, 'TimelinePane',
 			this.$tree, new TimelineListVirtualDelegate(), [this.treeRenderer], {
 			identityProvider: new TimelineIdentityProvider(),

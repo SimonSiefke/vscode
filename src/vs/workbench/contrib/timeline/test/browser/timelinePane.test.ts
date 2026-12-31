@@ -28,7 +28,6 @@ import { toAction } from '../../../../../base/common/actions.js';
 import { MarshalledId } from '../../../../../base/common/marshallingIds.js';
 import { FuzzyScore } from '../../../../../base/common/filters.js';
 import { ITreeNode } from '../../../../../base/browser/ui/tree/tree.js';
-import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { TestThemeService } from '../../../../../platform/theme/test/common/testThemeService.js';
 import { DEFAULT_LABELS_CONTAINER, ResourceLabels } from '../../../../browser/labels.js';
@@ -124,33 +123,36 @@ suite('TimelinePane', () => {
 		};
 	}
 
-	test('releases the tree when the pane is disposed', () => {
+	test('releases the tree and ends editing when the pane is disposed', () => {
+		const finished: boolean[] = [];
 		const instantiationService = workbenchInstantiationService(undefined, store);
-		instantiationService.stub(IOpenerService, {});
 		instantiationService.stub(ITimelineService, upcastPartial<ITimelineService>({
 			onDidChangeProviders: Event.None,
 			onDidChangeTimeline: Event.None,
 			onDidChangeUri: Event.None,
 			onDidChangeEditable: Event.None,
 			getSources: () => [],
+			editable: { item: { source: 'B', handle: 'B|first' }, data: { validationMessage: () => null, onFinish: async (_value, success) => { finished.push(success); } } },
 		}));
 		instantiationService.stub(IViewDescriptorService, {
 			onDidChangeLocation: Event.None,
 			getViewLocationById: () => ViewContainerLocation.Sidebar,
 			getViewDescriptorById: () => null,
-			getViewContainerByViewId: () => upcastPartial<ViewContainer>({ id: 'testExplorerContainer' }),
+			getViewContainerByViewId: () => upcastPartial<ViewContainer>({}),
 			getDefaultContainerById: () => null,
-			getViewContainerModel: () => upcastPartial<IViewContainerModel>({ visibleViewDescriptors: [], onDidChangeContainerInfo: Event.None, onDidChangeAllViewDescriptors: Event.None }),
+			getViewContainerModel: () => upcastPartial<IViewContainerModel>({ onDidChangeContainerInfo: Event.None }),
 		});
 		const pane = store.add(instantiationService.createInstance(TimelinePane, { id: TimelinePaneId, title: 'Timeline' }));
 		pane.render();
-		pane.layout(200);
+		const state = () => ({ hasTree: !!pane.element.querySelector('.monaco-list'), finished: [...finished] });
+		const rendered = state();
 
-		let disposed = 0;
-		store.add((Reflect.get(pane, 'tree') as { onDidDispose: Event<void> }).onDidDispose(() => disposed++));
 		pane.dispose();
 
-		assert.strictEqual(disposed, 1);
+		assert.deepStrictEqual({ rendered, disposed: state() }, {
+			rendered: { hasTree: true, finished: [] },
+			disposed: { hasTree: false, finished: [false] },
+		});
 	});
 
 	async function addPageableProvider(pane: TestTimelinePane, results: Map<string, Promise<Timeline | undefined>>) {
