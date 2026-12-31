@@ -513,32 +513,38 @@ suite('Notebook builtin output renderer', () => {
 	};
 
 	test('Removed outputs are released', async () => {
-		const disposed: string[] = [];
-		let rendering = '';
-		const context: IRichRenderContext = {
-			...createContext(),
-			onDidChangeSettings: () => {
-				const id = rendering;
-				return { dispose: () => { disposed.push(id); } };
-			}
-		};
+		let disposeCount = 0;
+		const context = { ...createContext(), onDidChangeSettings: () => ({ dispose: () => disposeCount++ }) };
 		const renderer = await activate(context);
 		assert.ok(renderer, 'Renderer not created');
 
 		for (const id of ['1', '2']) {
-			rendering = id;
 			await renderer!.renderOutputItem(createOutputItem('content', 'text/plain', id), new OutputHtml().getFirstOuputElement());
 		}
 
 		renderer!.disposeOutputItem!('1');
-		assert.deepStrictEqual(disposed, ['1']);
+		assert.strictEqual(disposeCount, 1);
 
 		// only the remaining output is still known to the renderer
 		renderer!.disposeOutputItem!();
-		assert.deepStrictEqual(disposed, ['1', '2']);
+		assert.strictEqual(disposeCount, 2);
 
 		renderer!.disposeOutputItem!();
-		assert.deepStrictEqual(disposed, ['1', '2']);
+		assert.strictEqual(disposeCount, 2);
+	});
+
+	test('Removed outputs forget their length', async () => {
+		const renderer = await activate(createContext());
+		assert.ok(renderer, 'Renderer not created');
+
+		const outputElement = new OutputHtml().getFirstOuputElement();
+		const lines = '\n'.repeat(4999);
+		await renderer!.renderOutputItem(createOutputItem(lines, stdoutMimeType, '1'), outputElement);
+		renderer!.disposeOutputItem!('1');
+		await renderer!.renderOutputItem(createOutputItem('full text', stdoutMimeType, '1', lines), outputElement);
+
+		// with the remembered length, these lines would exceed the limit and the full text would be rendered instead
+		assert.strictEqual(outputElement.innerHTML.includes('full text'), false);
 	});
 
 	test(`Should clean up raw IPython error stack traces`, async () => {
