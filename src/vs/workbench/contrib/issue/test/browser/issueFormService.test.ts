@@ -10,13 +10,12 @@ import { CodeWindow, mainWindow } from '../../../../../base/browser/window.js';
 import { DeferredPromise } from '../../../../../base/common/async.js';
 import { decodeBase64, VSBuffer } from '../../../../../base/common/buffer.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
-import { Event as VSCodeEvent } from '../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IMenuService } from '../../../../../platform/actions/common/actions.js';
+import { IMenuService, MenuItemAction } from '../../../../../platform/actions/common/actions.js';
 import { IClipboardService } from '../../../../../platform/clipboard/common/clipboardService.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
@@ -78,20 +77,19 @@ suite('IssueFormService', () => {
 		return instantiationService;
 	}
 
-	test('disposes the menu when no action was found for the extension', async () => {
+	test('runs the reporter action of the extension without creating a menu, and returns nothing when the extension has none', async () => {
 		const instantiationService = createInstantiationService();
-		const events: string[] = [];
-		instantiationService.stub(IMenuService, {
-			createMenu: () => {
-				events.push('create');
-				return { onDidChange: VSCodeEvent.None, getActions: () => [], dispose: () => { events.push('dispose'); } };
-			},
+		const data = upcastPartial<IssueReporterData>({ extensionId: 'publisher.extension' });
+		const action = upcastPartial<MenuItemAction>({
+			item: { id: 'report', title: 'Report', source: { id: 'publisher.extension', title: 'Extension' } },
+			run: () => service.openReporter(data),
 		});
+		instantiationService.stub(IMenuService, { getMenuActions: () => [['', [action]]] });
 		const service = store.add(instantiationService.createInstance(IssueFormService));
 
-		const result = await service.sendReporterMenu('publisher.extension');
+		const results = [await service.sendReporterMenu('publisher.extension'), await service.sendReporterMenu('publisher.other')];
 
-		assert.deepStrictEqual({ result, events }, { result: undefined, events: ['create', 'dispose'] });
+		assert.deepStrictEqual(results, [data, undefined]);
 	});
 
 	function createSearchService(search: IGitHubAnonymousClient['search']['issues']) {
