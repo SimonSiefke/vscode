@@ -549,6 +549,105 @@ suite('AgentHostPty', () => {
 		});
 	});
 
+	for (const attachOnly of [true, false]) {
+		test(`start() closes a terminal that already exited (attachOnly: ${attachOnly})`, async () => {
+			const conn = disposables.add(new MockAgentConnection({
+				content: [{ type: 'unclassified', value: 'bye' }],
+				lifecycle: { status: TerminalLifecycleStatus.Exited, exitCode: 1 },
+			}));
+			const pty = disposables.add(new TestAgentHostPty(1, conn, terminalUri, { attachOnly }, logService));
+			const events: unknown[] = [];
+			disposables.add(pty.onProcessData(data => events.push(data)));
+			disposables.add(pty.onProcessExit!(exitCode => events.push({ exitCode })));
+
+			await pty.start();
+
+			assert.deepStrictEqual({ events, disposeCount: pty.disposeCount, disposedSubscriptions: conn.disposedSubscriptions, disposedTerminals: conn.disposedTerminals.map(uri => uri.toString()) }, {
+				events: attachOnly ? [{ exitCode: undefined }] : ['bye', { exitCode: 1 }],
+				disposeCount: 1,
+				disposedSubscriptions: 1,
+				disposedTerminals: attachOnly ? [] : [terminalUri.toString()],
+			});
+		});
+	}
+
+	test('reconnect() closes a terminal that exited meanwhile', async () => {
+		const conn1 = disposables.add(new MockAgentConnection());
+		const conn2 = disposables.add(new MockAgentConnection({ lifecycle: { status: TerminalLifecycleStatus.Exited, exitCode: 3 } }));
+		const pty = disposables.add(new TestAgentHostPty(1, conn1, terminalUri, undefined, logService));
+		const exitCodes: (number | undefined)[] = [];
+		disposables.add(pty.onProcessExit!(exitCode => exitCodes.push(exitCode)));
+
+		await pty.start();
+		await pty.reconnect(conn2);
+
+		assert.deepStrictEqual({ exitCodes, disposeCount: pty.disposeCount, disposedSubscriptions: conn2.disposedSubscriptions, disposedTerminals: conn2.disposedTerminals.map(uri => uri.toString()) }, {
+			exitCodes: [3],
+			disposeCount: 1,
+			disposedSubscriptions: 1,
+			disposedTerminals: [terminalUri.toString()],
+		});
+	});
+
+	test('a later snapshot with the exit closes the PTY', async () => {
+		const conn = disposables.add(new MockAgentConnection());
+		const onDidApplySnapshot = disposables.add(new Emitter<TerminalState>());
+		const state: TerminalState = { title: '', content: [], claim: { kind: TerminalClaimKind.Client, clientId: 'test-client' }, lifecycle: { status: TerminalLifecycleStatus.Running } };
+		conn.getSubscription = <T>(): IReference<IAgentSubscription<T>> => ({
+			object: { value: state, verifiedValue: state, onDidChange: Event.None, onWillApplyAction: Event.None, onDidApplyAction: Event.None, onDidApplySnapshot: onDidApplySnapshot.event } as IAgentSubscription<T>,
+			dispose: () => { },
+		});
+		const pty = disposables.add(new TestAgentHostPty(1, conn, terminalUri, { attachOnly: true }, logService));
+		const exitCodes: (number | undefined)[] = [];
+		disposables.add(pty.onProcessExit!(exitCode => exitCodes.push(exitCode)));
+		await pty.start();
+
+		onDidApplySnapshot.fire({ ...state, lifecycle: { status: TerminalLifecycleStatus.Exited, exitCode: 1 } });
+		await Promise.resolve();
+
+		assert.deepStrictEqual({ exitCodes, disposeCount: pty.disposeCount }, { exitCodes: [undefined], disposeCount: 1 });
+	});
+
+	for (const attachOnly of [true, false]) {
+		test(`only the terminal of a command closes when the host loses it (attachOnly: ${attachOnly})`, async () => {
+			const conn = disposables.add(new MockAgentConnection());
+			const onDidError = disposables.add(new Emitter<Error>());
+			const state: TerminalState = { title: '', content: [], claim: { kind: TerminalClaimKind.Client, clientId: 'test-client' }, lifecycle: { status: TerminalLifecycleStatus.Running } };
+			conn.getSubscription = <T>(): IReference<IAgentSubscription<T>> => ({
+				object: { value: state, verifiedValue: state, onDidChange: Event.None, onDidError: onDidError.event, onWillApplyAction: Event.None, onDidApplyAction: Event.None } as IAgentSubscription<T>,
+				dispose: () => { },
+			});
+			const pty = disposables.add(new TestAgentHostPty(1, conn, terminalUri, { attachOnly }, logService));
+			const exitCodes: (number | undefined)[] = [];
+			disposables.add(pty.onProcessExit!(exitCode => exitCodes.push(exitCode)));
+			await pty.start();
+
+			onDidError.fire(new Error('Resource not found'));
+			await Promise.resolve();
+
+			assert.deepStrictEqual({ exitCodes, disposeCount: pty.disposeCount }, { exitCodes: attachOnly ? [undefined] : [], disposeCount: attachOnly ? 1 : 0 });
+		});
+	}
+
+	test('attaching to a terminal that the host no longer has closes the PTY', async () => {
+		const conn = disposables.add(new MockAgentConnection());
+		const onDidError = disposables.add(new Emitter<Error>());
+		conn.getSubscription = <T>(): IReference<IAgentSubscription<T>> => ({
+			object: { value: undefined, verifiedValue: undefined, onDidChange: Event.None, onDidError: onDidError.event, onWillApplyAction: Event.None, onDidApplyAction: Event.None },
+			dispose: () => { conn.disposedSubscriptions++; },
+		});
+		const pty = disposables.add(new TestAgentHostPty(1, conn, terminalUri, { attachOnly: true }, logService));
+		const exitCodes: (number | undefined)[] = [];
+		disposables.add(pty.onProcessExit!(exitCode => exitCodes.push(exitCode)));
+
+		const start = pty.start();
+		onDidError.fire(new Error('Resource not found'));
+
+		assert.deepStrictEqual({ result: await start, exitCodes, disposeCount: pty.disposeCount, disposedSubscriptions: conn.disposedSubscriptions }, {
+			result: undefined, exitCodes: [undefined], disposeCount: 1, disposedSubscriptions: 1,
+		});
+	});
+
 	test('terminal/cwdChanged updates cwd property', async () => {
 		const conn = new MockAgentConnection();
 		disposables.add(conn);

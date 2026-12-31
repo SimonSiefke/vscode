@@ -18,7 +18,7 @@ import { IRemoteAgentHostConnectionInfo, IRemoteAgentHostService, RemoteAgentHos
 import { IAgentSubscription } from '../../../../../platform/agentHost/common/state/agentSubscription.js';
 import { ActionType } from '../../../../../platform/agentHost/common/state/protocol/actions.js';
 import type { CreateTerminalParams } from '../../../../../platform/agentHost/common/state/protocol/commands.js';
-import { TerminalClaimKind, type TerminalContentPart } from '../../../../../platform/agentHost/common/state/protocol/state.js';
+import { TerminalClaimKind, TerminalLifecycleStatus, type TerminalContentPart } from '../../../../../platform/agentHost/common/state/protocol/state.js';
 import type { ActionEnvelope, ClientAnnotationsAction, IRootConfigChangedAction, SessionAction, TerminalAction } from '../../../../../platform/agentHost/common/state/sessionActions.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { IQuickInputService } from '../../../../../platform/quickinput/common/quickInput.js';
@@ -120,7 +120,7 @@ class TestAgentConnection extends mock<IAgentConnection>() {
 		const onDidApplyAction = this._onDidApplyAction;
 		return {
 			object: {
-				value: { title: 'Test Terminal', content: this.terminalContent, claim: { kind: TerminalClaimKind.Client, clientId: this.clientId } },
+				value: { title: 'Test Terminal', content: this.terminalContent, claim: { kind: TerminalClaimKind.Client, clientId: this.clientId }, lifecycle: { status: TerminalLifecycleStatus.Running } },
 				verifiedValue: undefined,
 				onDidChange: Event.None,
 				onWillApplyAction: Event.None,
