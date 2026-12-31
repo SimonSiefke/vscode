@@ -6,7 +6,7 @@
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { IDiffResult } from '../../../../../base/common/diff/diff.js';
 import { Emitter, type IValueWithChangeEvent } from '../../../../../base/common/event.js';
-import { Disposable, DisposableStore, dispose } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, dispose, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import type { URI } from '../../../../../base/common/uri.js';
 import { FontInfo } from '../../../../../editor/common/config/fontInfo.js';
@@ -36,7 +36,7 @@ export class NotebookDiffViewModel extends Disposable implements INotebookDiffVi
 	private _onDidChange = this._register(new Emitter<void>());
 	private diffEditorItems: NotebookMultiDiffEditorItem[] = [];
 	public onDidChange = this._onDidChange.event;
-	private notebookMetadataViewModel?: NotebookDocumentMetadataViewModel;
+	private readonly notebookMetadataViewModel = this._register(new MutableDisposable<NotebookDocumentMetadataViewModel>());
 	get value(): readonly NotebookMultiDiffEditorItem[] {
 		return this.diffEditorItems
 			.filter(item => item.type !== 'placeholder')
@@ -154,19 +154,20 @@ export class NotebookDiffViewModel extends Disposable implements INotebookDiffVi
 	}
 
 	private toggleNotebookMetadata() {
-		if (!this.notebookMetadataViewModel) {
+		const notebookMetadataViewModel = this.notebookMetadataViewModel.value;
+		if (!notebookMetadataViewModel) {
 			return;
 		}
 
 		if (this.ignoreMetadata) {
-			if (this._items.length && this._items[0] === this.notebookMetadataViewModel) {
+			if (this._items.length && this._items[0] === notebookMetadataViewModel) {
 				this._items.splice(0, 1);
 				this._onDidChangeItems.fire({ start: 0, deleteCount: 1, elements: [] });
 			}
 		} else {
-			if (!this._items.length || this._items[0] !== this.notebookMetadataViewModel) {
-				this._items.splice(0, 0, this.notebookMetadataViewModel);
-				this._onDidChangeItems.fire({ start: 0, deleteCount: 0, elements: [this.notebookMetadataViewModel] });
+			if (!this._items.length || this._items[0] !== notebookMetadataViewModel) {
+				this._items.splice(0, 0, notebookMetadataViewModel);
+				this._onDidChangeItems.fire({ start: 0, deleteCount: 0, elements: [notebookMetadataViewModel] });
 			}
 		}
 	}
@@ -223,9 +224,15 @@ export class NotebookDiffViewModel extends Disposable implements INotebookDiffVi
 	}
 
 	private async updateViewModels(cellDiffInfo: CellDiffInfo[], metadataChanged: boolean, firstChangeIndex: number) {
-		const cellViewModels = await this.createDiffViewModels(cellDiffInfo, metadataChanged);
+		const { notebookMetadataViewModel, viewModels: cellViewModels } = await this.createDiffViewModels(cellDiffInfo, metadataChanged);
+		if (this._store.isDisposed) {
+			// The diff was closed while the heights were computed
+			dispose([notebookMetadataViewModel, ...cellViewModels]);
+			return;
+		}
 		const oldLength = this._items.length;
 		this.clear();
+		this.notebookMetadataViewModel.value = notebookMetadataViewModel;
 		this._items.splice(0, oldLength);
 
 		let placeholder: DiffElementPlaceholderViewModel | undefined = undefined;
@@ -281,12 +288,12 @@ export class NotebookDiffViewModel extends Disposable implements INotebookDiffVi
 		};
 
 		const viewModels: (SingleSideDiffElementViewModel | SideBySideDiffElementViewModel | NotebookDocumentMetadataViewModel)[] = [];
-		this.notebookMetadataViewModel = this._register(new NotebookDocumentMetadataViewModel(this.model.original.notebook, this.model.modified.notebook, metadataChanged ? 'modifiedMetadata' : 'unchangedMetadata', this.eventDispatcher, initData, this.notebookService, this.diffEditorHeightCalculator));
+		const notebookMetadataViewModel = new NotebookDocumentMetadataViewModel(this.model.original.notebook, this.model.modified.notebook, metadataChanged ? 'modifiedMetadata' : 'unchangedMetadata', this.eventDispatcher, initData, this.notebookService, this.diffEditorHeightCalculator);
 		if (!this.ignoreMetadata) {
 			if (metadataChanged) {
-				await this.notebookMetadataViewModel.computeHeights();
+				await notebookMetadataViewModel.computeHeights();
 			}
-			viewModels.push(this.notebookMetadataViewModel);
+			viewModels.push(notebookMetadataViewModel);
 		}
 		const cellViewModels = await Promise.all(computedCellDiffs.map(async (diff) => {
 			switch (diff.type) {
@@ -359,7 +366,7 @@ export class NotebookDiffViewModel extends Disposable implements INotebookDiffVi
 
 		cellViewModels.forEach(vm => viewModels.push(vm));
 
-		return viewModels;
+		return { notebookMetadataViewModel, viewModels };
 	}
 
 }

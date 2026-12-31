@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { DeferredPromise } from '../../../../../../base/common/async.js';
 import { VSBuffer } from '../../../../../../base/common/buffer.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../../base/common/cancellation.js';
 import { IDiffResult, ISequence, LcsDiff } from '../../../../../../base/common/diff/diff.js';
-import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { DisposableStore, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { Mimes } from '../../../../../../base/common/mime.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
@@ -653,6 +654,75 @@ suite('NotebookDiff', () => {
 			assert.strictEqual((diffViewModel.items[1] as unknown as SideBySideDiffElementViewModel).original!.textModel.equal((diffViewModel.items[1] as unknown as SideBySideDiffElementViewModel).modified!.textModel), false);
 
 			await verifyChangeEventIsNotFired(diffViewModel);
+		});
+	});
+
+	test('disposes the previous notebook metadata when the diff is computed again', async () => {
+		await withTestNotebookDiffModel([
+			['x', 'javascript', CellKind.Code, [], {}],
+		], [
+			['y', 'javascript', CellKind.Code, [], {}],
+		], async (model, disposables, accessor) => {
+			let listeners = 0;
+			const eventDispatcher = disposables.add(new class extends NotebookDiffEditorEventDispatcher {
+				override readonly onDidChangeLayout = () => {
+					listeners++;
+					return toDisposable(() => listeners--);
+				};
+			});
+			diffViewModel = disposables.add(new NotebookDiffViewModel(model, notebookEditorWorkerService, configurationService, eventDispatcher, accessor.get<INotebookService>(INotebookService), heightCalculator, undefined));
+
+			diffResult = { changes: [], quitEarly: false };
+			await diffViewModel.computeDiff(token);
+			diffResult = { changes: [{ originalStart: 0, originalLength: 1, modifiedStart: 0, modifiedLength: 1 }], quitEarly: false };
+			await diffViewModel.computeDiff(token);
+
+			// one listener for the cell and one for the notebook metadata
+			assert.strictEqual(listeners, 2);
+		});
+	});
+
+	test('shown notebook metadata is not disposed when an older diff finishes last', async () => {
+		await withTestNotebookDiffModel([
+			['x', 'javascript', CellKind.Code, [], {}],
+		], [
+			['y', 'javascript', CellKind.Code, [], {}],
+		], async (model, disposables, accessor) => {
+			const height = new DeferredPromise<number>();
+			heightCalculator.diffAndComputeHeight = () => height.p;
+			const configurationService = new TestConfigurationService({ notebook: { diff: { ignoreMetadata: false } } });
+			diffViewModel = disposables.add(new NotebookDiffViewModel(model, notebookEditorWorkerService, configurationService, eventDispatcher, accessor.get<INotebookService>(INotebookService), heightCalculator, undefined));
+
+			diffResult = { changes: [{ originalStart: 0, originalLength: 1, modifiedStart: 0, modifiedLength: 1 }], quitEarly: false };
+			const older = diffViewModel.computeDiff(token);
+			diffResult = { changes: [], quitEarly: false };
+			await diffViewModel.computeDiff(token);
+			height.complete(0);
+			await older;
+
+			let layoutChanges = 0;
+			disposables.add(diffViewModel.items[0].onDidLayoutChange(() => layoutChanges++));
+			diffViewModel.items[0].layoutChange();
+			assert.deepStrictEqual({ type: diffViewModel.items[0].type, layoutChanges }, { type: 'unchangedMetadata', layoutChanges: 1 });
+		});
+	});
+
+	test('closing the diff while heights are computed disposes the new view models', async () => {
+		await withTestNotebookDiffModel([
+			['x', 'javascript', CellKind.Code, [], {}],
+		], [
+			['y', 'javascript', CellKind.Code, [], {}],
+		], async (model, disposables, accessor) => {
+			heightCalculator.diffAndComputeHeight = async () => {
+				diffViewModel.dispose();
+				return 0;
+			};
+			diffResult = { changes: [{ originalStart: 0, originalLength: 1, modifiedStart: 0, modifiedLength: 1 }], quitEarly: false };
+			diffViewModel = disposables.add(new NotebookDiffViewModel(model, notebookEditorWorkerService, configurationService, eventDispatcher, accessor.get<INotebookService>(INotebookService), heightCalculator, undefined));
+			await diffViewModel.computeDiff(token);
+
+			// the suite checks that the new view models are disposed
+			assert.strictEqual(diffViewModel.items.length, 0);
 		});
 	});
 });
