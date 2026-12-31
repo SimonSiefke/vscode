@@ -11,10 +11,11 @@ import { NOTEBOOK_CELL_EDITABLE, NOTEBOOK_EDITOR_EDITABLE, NOTEBOOK_EDITOR_FOCUS
 import { cellRangeToViewCells, expandCellRangesWithHiddenCells, getNotebookEditorFromEditorPane, ICellViewModel, INotebookEditor } from '../../notebookBrowser.js';
 import { CopyAction, CutAction, PasteAction } from '../../../../../../editor/contrib/clipboard/browser/clipboard.js';
 import { IClipboardService } from '../../../../../../platform/clipboard/common/clipboardService.js';
-import { cloneNotebookCellTextModel, NotebookCellTextModel } from '../../../common/model/notebookCellTextModel.js';
-import { CellEditType, ICellEditOperation, ISelectionState, SelectionStateType } from '../../../common/notebookCommon.js';
+import { cloneNotebookCellTextModel } from '../../../common/model/notebookCellTextModel.js';
+import { CellEditType, ICellDto2, ICellEditOperation, ISelectionState, SelectionStateType } from '../../../common/notebookCommon.js';
 import { INotebookService } from '../../../common/notebookService.js';
 import * as platform from '../../../../../../base/common/platform.js';
+import { generateUuid } from '../../../../../../base/common/uuid.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../../platform/actions/common/actions.js';
 import { CellOverflowToolbarGroups, INotebookActionContext, INotebookCellActionContext, NotebookAction, NotebookCellAction, NOTEBOOK_EDITOR_WIDGET_ACTION_WEIGHT, NOTEBOOK_OUTPUT_WEBVIEW_ACTION_WEIGHT } from '../../controller/coreActions.js';
 import { KeyCode, KeyMod } from '../../../../../../base/common/keyCodes.js';
@@ -113,8 +114,13 @@ CutAction?.addImplementation(PRIORITY, 'notebook-webview', accessor => {
 	return withWebview(accessor, webview => webview.cut());
 });
 
+function clonePastedCell(cell: ICellDto2): ICellDto2 {
+	// every pasted cell needs its own outputs
+	return { ...cell, outputs: cell.outputs.map(output => ({ outputs: output.outputs.slice(), outputId: generateUuid() })) };
+}
+
 export function runPasteCells(editor: INotebookEditor, activeCell: ICellViewModel | undefined, pasteCells: {
-	items: NotebookCellTextModel[];
+	items: ICellDto2[];
 	isCopy: boolean;
 }): boolean {
 	if (!editor.hasModel()) {
@@ -140,7 +146,7 @@ export function runPasteCells(editor: INotebookEditor, activeCell: ICellViewMode
 				editType: CellEditType.Replace,
 				index: newFocusIndex,
 				count: 0,
-				cells: pasteCells.items.map(cell => cloneNotebookCellTextModel(cell))
+				cells: pasteCells.items.map(clonePastedCell)
 			}
 		], true, originalState, () => ({
 			kind: SelectionStateType.Index,
@@ -157,7 +163,7 @@ export function runPasteCells(editor: INotebookEditor, activeCell: ICellViewMode
 				editType: CellEditType.Replace,
 				index: 0,
 				count: 0,
-				cells: pasteCells.items.map(cell => cloneNotebookCellTextModel(cell))
+				cells: pasteCells.items.map(clonePastedCell)
 			}
 		], true, originalState, () => ({
 			kind: SelectionStateType.Index,
@@ -189,7 +195,7 @@ export function runCopyCells(accessor: ServicesAccessor, editor: INotebookEditor
 
 		if (!containingSelection) {
 			clipboardService.writeText(targetCell.getText());
-			notebookService.setToCopy([targetCell.model], true);
+			notebookService.setToCopy([cloneNotebookCellTextModel(targetCell.model)], true);
 			return true;
 		}
 	}
@@ -202,7 +208,7 @@ export function runCopyCells(accessor: ServicesAccessor, editor: INotebookEditor
 	}
 
 	clipboardService.writeText(selectedCells.map(cell => cell.getText()).join('\n'));
-	notebookService.setToCopy(selectedCells.map(cell => cell.model), true);
+	notebookService.setToCopy(selectedCells.map(cell => cloneNotebookCellTextModel(cell.model)), true);
 
 	return true;
 }
@@ -232,7 +238,7 @@ export function runCutCells(accessor: ServicesAccessor, editor: INotebookEditor,
 				{ editType: CellEditType.Replace, index: targetCellIndex, count: 1, cells: [] }
 			], true, { kind: SelectionStateType.Index, focus: editor.getFocus(), selections: selections }, () => ({ kind: SelectionStateType.Index, focus: newFocus, selections: newSelections }), undefined, true);
 
-			notebookService.setToCopy([targetCell.model], false);
+			notebookService.setToCopy([cloneNotebookCellTextModel(targetCell.model)], false);
 			return true;
 		}
 	}
@@ -250,7 +256,7 @@ export function runCutCells(accessor: ServicesAccessor, editor: INotebookEditor,
 			{ editType: CellEditType.Replace, index: focus.start, count: 1, cells: [] }
 		], true, { kind: SelectionStateType.Index, focus: editor.getFocus(), selections: selections }, () => ({ kind: SelectionStateType.Index, focus: newFocus, selections: newSelections }), undefined, true);
 
-		notebookService.setToCopy([targetCell.model], false);
+		notebookService.setToCopy([cloneNotebookCellTextModel(targetCell.model)], false);
 		return true;
 	}
 
@@ -281,7 +287,7 @@ export function runCutCells(accessor: ServicesAccessor, editor: INotebookEditor,
 			selections: [{ start: newFocusedCellIndex, end: newFocusedCellIndex + 1 }]
 		};
 	}, undefined, true);
-	notebookService.setToCopy(selectedCells.map(cell => cell.model), false);
+	notebookService.setToCopy(selectedCells.map(cell => cloneNotebookCellTextModel(cell.model)), false);
 
 	return true;
 }
@@ -559,7 +565,7 @@ registerAction2(class extends NotebookCellAction {
 				editType: CellEditType.Replace,
 				index: currCellIndex,
 				count: 0,
-				cells: pasteCells.items.map(cell => cloneNotebookCellTextModel(cell))
+				cells: pasteCells.items.map(clonePastedCell)
 			}
 		], true, originalState, () => ({
 			kind: SelectionStateType.Index,

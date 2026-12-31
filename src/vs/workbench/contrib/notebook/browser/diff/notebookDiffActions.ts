@@ -23,6 +23,7 @@ import { DEFAULT_EDITOR_ASSOCIATION } from '../../../../common/editor.js';
 import { KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { KeyCode, KeyMod } from '../../../../../base/common/keyCodes.js';
 import { CellEditType, ICellEditOperation, NOTEBOOK_DIFF_EDITOR_ID } from '../../common/notebookCommon.js';
+import { ITextModelService } from '../../../../../editor/common/services/resolverService.js';
 import { ITextResourceConfigurationService } from '../../../../../editor/common/services/textResourceConfiguration.js';
 import { NotebookMultiTextDiffEditor } from './notebookMultiDiffEditor.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
@@ -251,6 +252,24 @@ registerAction2(class extends Action2 {
 
 const revertInput = localize('notebook.diff.cell.revertInput', "Revert Input");
 
+async function revertCellInput(accessor: ServicesAccessor, item: SideBySideDiffElementViewModel): Promise<void> {
+	const { original, modified } = item;
+	if (item.modifiedDocument.cells.indexOf(modified.textModel) === -1) {
+		return; // the file on the right side was loaded again
+	}
+
+	const bulkEditService = accessor.get(IBulkEditService);
+	// The original cell is empty when its notebook was loaded again, but its text model is still shown
+	const originalRef = await accessor.get(ITextModelService).createModelReference(original.uri);
+	try {
+		await bulkEditService.apply([
+			new ResourceTextEdit(modified.uri, { range: modified.textModel.getFullModelRange(), text: originalRef.object.textEditorModel.getValue() }),
+		], { quotableLabel: 'Revert Notebook Cell Content Change' });
+	} finally {
+		originalRef.dispose();
+	}
+}
+
 registerAction2(class extends Action2 {
 	constructor() {
 		super({
@@ -276,17 +295,7 @@ registerAction2(class extends Action2 {
 
 		const item = activeEditorPane.getDiffElementViewModel(uri);
 		if (item && item instanceof SideBySideDiffElementViewModel) {
-			const modified = item.modified;
-			const original = item.original;
-
-			if (!original || !modified) {
-				return;
-			}
-
-			const bulkEditService = accessor.get(IBulkEditService);
-			await bulkEditService.apply([
-				new ResourceTextEdit(modified.uri, { range: modified.textModel.getFullModelRange(), text: original.textModel.getValue() }),
-			], { quotableLabel: 'Revert Notebook Cell Content Change' });
+			await revertCellInput(accessor, item);
 		}
 	}
 });
@@ -558,21 +567,11 @@ registerAction2(class extends Action2 {
 		);
 	}
 	run(accessor: ServicesAccessor, context?: DiffElementCellViewModelBase) {
-		if (!context) {
+		if (!(context instanceof SideBySideDiffElementViewModel)) {
 			return;
 		}
 
-		const original = context.original;
-		const modified = context.modified;
-
-		if (!original || !modified) {
-			return;
-		}
-
-		const bulkEditService = accessor.get(IBulkEditService);
-		return bulkEditService.apply([
-			new ResourceTextEdit(modified.uri, { range: modified.textModel.getFullModelRange(), text: original.textModel.getValue() }),
-		], { quotableLabel: 'Revert Notebook Cell Content Change' });
+		return revertCellInput(accessor, context);
 	}
 });
 

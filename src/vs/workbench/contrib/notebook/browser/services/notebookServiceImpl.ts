@@ -26,9 +26,8 @@ import { Memento } from '../../../../common/memento.js';
 import { INotebookEditorContribution, notebookPreloadExtensionPoint, notebookRendererExtensionPoint, notebooksExtensionPoint } from '../notebookExtensionPoint.js';
 import { INotebookEditorOptions } from '../notebookBrowser.js';
 import { NotebookDiffEditorInput } from '../../common/notebookDiffEditorInput.js';
-import { NotebookCellTextModel } from '../../common/model/notebookCellTextModel.js';
 import { NotebookTextModel } from '../../common/model/notebookTextModel.js';
-import { ACCESSIBLE_NOTEBOOK_DISPLAY_ORDER, CellUri, NotebookSetting, INotebookContributionData, INotebookExclusiveDocumentFilter, INotebookRendererInfo, INotebookTextModel, IOrderedMimeType, IOutputDto, MimeTypeDisplayOrder, NotebookEditorPriority, NotebookRendererMatch, NOTEBOOK_DISPLAY_ORDER, RENDERER_EQUIVALENT_EXTENSIONS, RENDERER_NOT_AVAILABLE, NotebookExtensionDescription, INotebookStaticPreloadInfo, NotebookData } from '../../common/notebookCommon.js';
+import { ACCESSIBLE_NOTEBOOK_DISPLAY_ORDER, CellUri, ICellDto2, NotebookSetting, INotebookContributionData, INotebookExclusiveDocumentFilter, INotebookRendererInfo, INotebookTextModel, IOrderedMimeType, IOutputDto, MimeTypeDisplayOrder, NotebookEditorPriority, NotebookRendererMatch, NOTEBOOK_DISPLAY_ORDER, RENDERER_EQUIVALENT_EXTENSIONS, RENDERER_NOT_AVAILABLE, NotebookExtensionDescription, INotebookStaticPreloadInfo, NotebookData } from '../../common/notebookCommon.js';
 import { NotebookEditorInput } from '../../common/notebookEditorInput.js';
 import { INotebookEditorModelResolverService } from '../../common/notebookEditorModelResolverService.js';
 import { NotebookOutputRendererInfo, NotebookStaticPreloadInfo } from '../../common/notebookOutputRenderer.js';
@@ -572,7 +571,7 @@ export class NotebookService extends Disposable implements INotebookService {
 	private readonly _onDidChangeEditorTypes;
 	readonly onDidChangeEditorTypes: Event<void>;
 
-	private _cutItems: NotebookCellTextModel[] | undefined;
+	private _cutItems: ICellDto2[] | undefined;
 	private _lastClipboardIsCopy: boolean;
 
 	private _displayOrder!: MimeTypeDisplayOrder;
@@ -986,12 +985,12 @@ export class NotebookService extends Disposable implements INotebookService {
 
 	// --- copy & paste
 
-	setToCopy(items: NotebookCellTextModel[], isCopy: boolean) {
+	setToCopy(items: ICellDto2[], isCopy: boolean) {
 		this._cutItems = items;
 		this._lastClipboardIsCopy = isCopy;
 	}
 
-	getToCopy(): { items: NotebookCellTextModel[]; isCopy: boolean } | undefined {
+	getToCopy(): { items: ICellDto2[]; isCopy: boolean } | undefined {
 		if (this._cutItems) {
 			return { items: this._cutItems, isCopy: this._lastClipboardIsCopy };
 		}

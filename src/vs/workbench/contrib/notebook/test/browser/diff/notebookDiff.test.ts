@@ -7,13 +7,19 @@ import assert from 'assert';
 import { VSBuffer } from '../../../../../../base/common/buffer.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../../base/common/cancellation.js';
 import { IDiffResult, ISequence, LcsDiff } from '../../../../../../base/common/diff/diff.js';
-import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { DisposableStore, ImmortalReference } from '../../../../../../base/common/lifecycle.js';
 import { Mimes } from '../../../../../../base/common/mime.js';
+import { URI } from '../../../../../../base/common/uri.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
+import { IBulkEditService, ResourceEdit, ResourceTextEdit } from '../../../../../../editor/browser/services/bulkEditService.js';
+import { ITextModelService } from '../../../../../../editor/common/services/resolverService.js';
+import { createTextModel } from '../../../../../../editor/test/common/testTextModel.js';
+import { CommandsRegistry } from '../../../../../../platform/commands/common/commands.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IDiffElementViewModelBase, SideBySideDiffElementViewModel } from '../../../browser/diff/diffElementViewModel.js';
 import { NotebookDiffEditorEventDispatcher } from '../../../browser/diff/eventDispatcher.js';
+import '../../../browser/diff/notebookDiffActions.js';
 import { INotebookDiffViewModel, INotebookDiffViewModelUpdateEvent } from '../../../browser/diff/notebookDiffEditorBrowser.js';
 import { NotebookDiffViewModel, prettyChanges } from '../../../browser/diff/notebookDiffViewModel.js';
 import { CellKind, INotebookTextModel } from '../../../common/notebookCommon.js';
@@ -100,6 +106,41 @@ suite('NotebookDiff', () => {
 
 			assert.strictEqual(diffViewModel.items.length, 1);
 			assert.strictEqual(diffViewModel.items[0].type, 'modified');
+		});
+	});
+
+	test('revert input uses the shown text when the original notebook was loaded again', async () => {
+		await withTestNotebookDiffModel([
+			['x', 'javascript', CellKind.Code, [], {}],
+		], [
+			['y', 'javascript', CellKind.Code, [], {}],
+		], async (model, disposables, accessor) => {
+			const texts: string[] = [];
+			accessor.stub(IBulkEditService, new class extends mock<IBulkEditService>() {
+				override async apply(edits: ResourceEdit[]) {
+					texts.push(...edits.map(edit => (edit as ResourceTextEdit).textEdit.text));
+					return { ariaSummary: '', isApplied: true };
+				}
+			});
+			const original = model.original.notebook;
+			const shownModel = disposables.add(createTextModel('x', undefined, undefined, original.cells[0].uri));
+			accessor.stub(ITextModelService, 'createModelReference', async (uri: URI) => {
+				assert.strictEqual(uri.toString(), shownModel.uri.toString());
+				return new ImmortalReference({ textEditorModel: shownModel });
+			});
+			diffResult = new LcsDiff(new CellSequence(original), new CellSequence(model.modified.notebook)).ComputeDiff(false);
+			diffViewModel = disposables.add(new NotebookDiffViewModel(model, notebookEditorWorkerService, configurationService, eventDispatcher, accessor.get<INotebookService>(INotebookService), heightCalculator, undefined));
+			await diffViewModel.computeDiff(token);
+
+			original.reset([{ source: 'z', language: 'javascript', cellKind: CellKind.Code, mime: undefined, outputs: [] }], {}, original.transientOptions);
+			await CommandsRegistry.getCommand('notebook.diff.cell.revertInput')!.handler(accessor, diffViewModel.items[0]);
+
+			// nothing is changed when the modified notebook was loaded again too
+			const modified = model.modified.notebook;
+			modified.reset([{ source: 'w', language: 'javascript', cellKind: CellKind.Code, mime: undefined, outputs: [] }], {}, modified.transientOptions);
+			await CommandsRegistry.getCommand('notebook.diff.cell.revertInput')!.handler(accessor, diffViewModel.items[0]);
+
+			assert.deepStrictEqual(texts, ['x']);
 		});
 	});
 

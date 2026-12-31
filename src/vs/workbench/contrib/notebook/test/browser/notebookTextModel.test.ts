@@ -1470,6 +1470,28 @@ suite('NotebookTextModel', () => {
 		});
 	}
 
+	test('reload keeps replaced cells that redo and undo can use', async function () {
+		await withTestNotebook([['var a = 1;', 'javascript', CellKind.Code, [], {}]], async (editor, viewModel) => {
+			const model = editor.textModel;
+			model.applyEdits([{ editType: CellEditType.Replace, index: 0, count: 1, cells: [] }], true, undefined, () => undefined, undefined, true);
+			await viewModel.undo();
+			model.reset([{ source: 'var a = 2;', language: 'javascript', cellKind: CellKind.Code, mime: undefined, outputs: [] }], {}, model.transientOptions);
+			await viewModel.redo();
+			await viewModel.undo();
+			assert.deepStrictEqual(model.cells.map(cell => cell.getValue()), ['var a = 1;']);
+		});
+	});
+
+	test('reload keeps a replaced cell whose language change can be undone', async function () {
+		await withTestNotebook([['var a = 1;', 'javascript', CellKind.Code, [], {}]], editor => {
+			const model = editor.textModel;
+			const oldCell = model.cells[0];
+			model.applyEdits([{ editType: CellEditType.CellLanguage, index: 0, language: 'markdown' }], true, undefined, () => undefined, undefined, true);
+			model.reset([{ source: 'var a = 2;', language: 'javascript', cellKind: CellKind.Code, mime: undefined, outputs: [] }], {}, model.transientOptions);
+			assert.strictEqual(oldCell.getValue(), 'var a = 1;');
+		});
+	});
+
 	test('computeEdits output items changed', async function () {
 		await withTestNotebook([
 			['var a = 1;', 'javascript', CellKind.Code, [{
