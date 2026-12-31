@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { coalesce } from '../../../../../base/common/arrays.js';
+import { Event } from '../../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable, dispose } from '../../../../../base/common/lifecycle.js';
 import { IMarkTracker } from '../terminal.js';
 import { ITerminalCapabilityStore, ITerminalCommand, TerminalCapability } from '../../../../../platform/terminal/common/capabilities/capabilities.js';
@@ -258,7 +259,8 @@ export class MarkNavigationAddon extends Disposable implements IMarkTracker, ITe
 		if (offsetMarker !== marker) {
 			// The marker was created for this decoration only and stays in the buffer until it is disposed
 			if (decoration) {
-				decoration.onDispose(() => offsetMarker.dispose());
+				// Disposing the marker disposes the decoration again, so the listener has to be removed first
+				Event.once(decoration.onDispose)(() => offsetMarker.dispose());
 			} else {
 				offsetMarker.dispose();
 			}
