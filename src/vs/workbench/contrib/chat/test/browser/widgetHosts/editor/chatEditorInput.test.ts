@@ -368,12 +368,46 @@ suite('ChatEditorInput', () => {
 				{ ...settledPolicyGate, whenInitialized: () => { throw new Error('Restoring history must not wait for policy'); } },
 				upcastPartial<ILocalChatAvailabilityService>({ hidden: constObservable(false) }),
 			));
-			const resolved = await input.resolve();
-			assert.strictEqual(resolved?.model, model);
-			// resolving again, for example when switching back to the tab, reuses the editor model
-			assert.strictEqual(await input.resolve(), resolved);
+			assert.strictEqual((await input.resolve())?.model, model);
 		});
 	}
+
+	test('reuses the editor model until the chat model changes', async () => {
+		const sessionResource = LocalChatSessionUri.forSession('reactivated');
+		const createModel = () => upcastPartial<IChatModel>({ sessionResource, hasRequests: true, onDidChange: Event.None });
+		let model = createModel();
+		const input = disposables.add(new ChatEditorInput(
+			sessionResource, {},
+			upcastPartial<IChatService>({ acquireOrLoadSession: async () => ({ object: model, dispose: () => { } }) }),
+			upcastPartial<IDialogService>({}),
+			upcastPartial<IConfigurationService>({}),
+			upcastPartial<IChatSessionsService>({}),
+			upcastPartial<IInstantiationService>({}),
+			upcastPartial<IStorageService>({}),
+			new NullLogService(),
+			new TestContextService(),
+			upcastPartial<IAgentHostEnablementService>({}),
+			upcastPartial<IAgentHostConnectionsService>({}),
+			NullTelemetryService,
+			upcastPartial<IProgressService>({}),
+			new NullManagedSettingsService(),
+			settledPolicyGate,
+			upcastPartial<ILocalChatAvailabilityService>({ hidden: constObservable(false) }),
+		));
+
+		const first = await input.resolve();
+		const again = await input.resolve();
+		model = createModel(); // for example the session that the first message made of a new chat
+		const changed = await input.resolve();
+		input.releaseModel();
+
+		assert.deepStrictEqual({
+			reused: again === first,
+			firstDisposed: first?.isDisposed(),
+			showsChangedModel: changed?.model === model,
+			releasedDisposed: changed?.isDisposed(),
+		}, { reused: true, firstDisposed: true, showsChangedModel: true, releasedDisposed: true });
+	});
 
 	for (const throws of [false, true]) {
 		test(`reports migration restore resolution ${throws ? 'errors' : 'missing models'}`, async () => {
