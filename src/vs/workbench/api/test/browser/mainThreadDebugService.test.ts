@@ -15,7 +15,6 @@ import { TestConfigurationService } from '../../../../platform/configuration/tes
 import { IExtensionHostDebugService } from '../../../../platform/debug/common/extensionHostDebug.js';
 import { IOpenerService } from '../../../../platform/opener/common/opener.js';
 import { NullOpenerService } from '../../../../platform/opener/test/common/nullOpenerService.js';
-import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { ICustomEndpointTelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
 import { IWorkspaceTrustRequestService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IViewDescriptorService } from '../../../common/views.js';
@@ -223,7 +222,6 @@ suite('MainThreadDebugService', () => {
 			instantiationService.stub(IViewDescriptorService, { getViewContainerByViewId: () => null });
 			instantiationService.stub(IActivityService, new TestActivityService());
 			instantiationService.stub(ICommandService, {});
-			instantiationService.stub(IQuickInputService, { cancel: async () => { } });
 			instantiationService.stub(ITestService, {});
 			instantiationService.stub(ITestResultService, {});
 			instantiationService.stub(ICustomEndpointTelemetryService, {});
@@ -321,12 +319,24 @@ suite('MainThreadDebugService', () => {
 
 		test('does not keep the cancellation token of a session that was not started', async () => {
 			taskResult = TaskRunResult.Failure;
-			assert.strictEqual(await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false), false);
-			assert.strictEqual(initTokens.length, 1);
+			const started = await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
 
 			// stopping without a session cancels every start that is still pending
 			await service.stopSession(undefined);
-			assert.strictEqual(initTokens[0].isCancellationRequested, false);
+
+			assert.deepStrictEqual({ started, cancelled: initTokens.map(token => token.isCancellationRequested) }, { started: false, cancelled: [false] });
+		});
+
+		test('does not keep the cancellation token when a configuration provider fails', async () => {
+			service.getConfigurationManager().resolveConfigurationByProviders = async (_folder, _type, _config, token) => {
+				initTokens.push(token);
+				throw new Error('Provider failed');
+			};
+			await assert.rejects(service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false), /Provider failed/);
+
+			await service.stopSession(undefined);
+
+			assert.deepStrictEqual(initTokens.map(token => token.isCancellationRequested), [false]);
 		});
 
 		test('ends a terminated session when restart tasks fail', async () => {
