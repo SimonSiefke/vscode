@@ -1089,8 +1089,7 @@ export class TimelinePane extends ViewPane {
 			}
 		}));
 
-		// Disposing the tree removes the input box of an edited item without ending the edit, and
-		// an edit that never ends keeps the next Timeline view from refreshing
+		// Disposing the tree does not end an active edit, which would keep the next Timeline view from refreshing
 		this._register(toDisposable(() => this.timelineService.editable?.data.onFinish('', false)));
 		this.tree = this._register(this.instantiationService.createInstance(WorkbenchObjectTree<TreeElement, FuzzyScore>, 'TimelinePane',
 			this.$tree, new TimelineListVirtualDelegate(), [this.treeRenderer], {
