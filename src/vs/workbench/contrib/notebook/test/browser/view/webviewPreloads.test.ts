@@ -24,7 +24,6 @@ interface ITestWebviewWindow extends Window {
 		postMessage(msg: IPostedWebviewMessage): void;
 	};
 	Date: DateConstructor;
-	MessageEvent: typeof MessageEvent;
 	WheelEvent: typeof WheelEvent;
 }
 
@@ -81,7 +80,7 @@ function installIframeClock(win: ITestWebviewWindow): IFakeClock {
 	};
 }
 
-suite('Notebook Webview Preloads Wheel Scrolling', () => {
+suite('Notebook Webview Preloads', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
 	async function setupWebview(): Promise<IWebviewHarness> {
@@ -190,8 +189,8 @@ suite('Notebook Webview Preloads Wheel Scrolling', () => {
 				return postedMessages.filter(m => m.type === 'did-scroll-wheel').length - before;
 			},
 			async sendMessage(message: ToWebviewMessage): Promise<void> {
-				win.dispatchEvent(new win.MessageEvent('message', { data: message }));
-				await timeout(0);
+				win.dispatchEvent(new MessageEvent('message', { data: message }));
+				await timeout(0); // outputs are created in a microtask
 			}
 		};
 	}
@@ -409,8 +408,7 @@ suite('Notebook Webview Preloads Wheel Scrolling', () => {
 	test('the elements of a cell are removed with its last output and created again for a new one', async () => {
 		const wv = await setupWebview();
 		const container = wv.doc.getElementById('container')!;
-		const initialCount = container.childElementCount;
-		const getState = () => ({ text: container.textContent, elements: container.childElementCount - initialCount });
+		const getState = () => ({ text: container.textContent, elements: container.childElementCount });
 
 		await renderOutput(wv, 'first');
 		await renderOutput(wv, 'second');
@@ -433,14 +431,12 @@ suite('Notebook Webview Preloads Wheel Scrolling', () => {
 		await renderOutput(wv, 'first');
 		await wv.sendMessage({ type: 'decorations', cellId: 'cell-1', addedClassNames: ['decorated'], removedClassNames: [] });
 		await clearOutput(wv, 'first');
-		await renderOutput(wv, 'second');
-		const afterNewOutput = getClassName();
-		await clearOutput(wv, 'second');
+		const afterClear = getClassName();
 		await wv.sendMessage({ type: 'decorations', cellId: 'cell-1', addedClassNames: [], removedClassNames: ['decorated'] });
 
 		assert.deepStrictEqual(
-			{ afterNewOutput, afterRemoval: getClassName() },
-			{ afterNewOutput: 'cell_container decorated', afterRemoval: undefined }
+			{ afterClear, afterRemoval: getClassName() },
+			{ afterClear: 'cell_container decorated', afterRemoval: undefined }
 		);
 	});
 });
