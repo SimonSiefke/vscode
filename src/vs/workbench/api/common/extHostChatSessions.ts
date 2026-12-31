@@ -1228,6 +1228,13 @@ export class ExtHostChatSessions extends Disposable implements ExtHostChatSessio
 		}
 
 		if (inputState instanceof ChatSessionInputStateImpl && sessionResource) {
+			if (token.isCancellationRequested) {
+				// The session was closed before its input state was ready
+				inputState._dispose();
+				controllerData.inputStates.delete(inputState);
+				return undefined;
+			}
+
 			// Dispose any previous input states for this session resource
 			this._disposeInputStatesForResource(controllerData.inputStates, sessionResource);
 

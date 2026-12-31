@@ -1528,11 +1528,11 @@ suite('ChatSessionsService - session resolution', () => {
 		const cancellation = store.add(new CancellationTokenSource());
 		const started = new DeferredPromise<void>();
 		const stalled = new DeferredPromise<undefined>();
-		let optionCalls = 0;
+		const optionTokens: CancellationToken[] = [];
 		store.add(service.registerChatSessionItemController(type, {
 			onDidChangeChatSessionItems: Event.None, items: [], refresh: async () => { },
-			getNewChatSessionInputState: async () => {
-				if (++optionCalls === 1) {
+			getNewChatSessionInputState: async (_resource, token) => {
+				if (optionTokens.push(token) === 1) {
 					started.complete();
 					return stalled.p;
 				}
@@ -1548,8 +1548,8 @@ suite('ChatSessionsService - session resolution', () => {
 		await cancelled;
 		try {
 			const current = await service.getOrCreateChatSession(resource, CancellationToken.None);
-			assert.deepStrictEqual({ optionCalls, oldOptionsSettled: stalled.isSettled, model: current.options?.get('model') }, {
-				optionCalls: 2, oldOptionsSettled: false, model: { id: 'current-model', name: 'Current model' },
+			assert.deepStrictEqual({ optionCallsCancelled: optionTokens.map(token => token.isCancellationRequested), oldOptionsSettled: stalled.isSettled, model: current.options?.get('model') }, {
+				optionCallsCancelled: [true, false], oldOptionsSettled: false, model: { id: 'current-model', name: 'Current model' },
 			});
 		} finally {
 			await stalled.complete(undefined);
