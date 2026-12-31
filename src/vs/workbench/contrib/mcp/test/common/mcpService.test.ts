@@ -23,6 +23,8 @@ import { ILoggerService, NullLogger, NullLogService } from '../../../../../platf
 import { AllowedMcpServersService } from '../../../../../platform/mcp/common/allowedMcpServersService.js';
 import { createEnvVarResolver } from '../../../../../platform/mcp/common/envVarResolution.js';
 import { IAllowedMcpServersService, mcpAccessConfig, McpAccessValue, mcpAllowedServersConfig, mcpAutoStartConfig, McpAutoStartValue, mcpDeniedServersConfig } from '../../../../../platform/mcp/common/mcpManagement.js';
+import { INotificationService } from '../../../../../platform/notification/common/notification.js';
+import { TestNotificationService } from '../../../../../platform/notification/test/common/testNotificationService.js';
 import { IProductService } from '../../../../../platform/product/common/productService.js';
 import { IStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
@@ -38,7 +40,7 @@ import { McpServerConnection } from '../../common/mcpServerConnection.js';
 import { McpServer } from '../../common/mcpServer.js';
 import { McpService } from '../../common/mcpService.js';
 import { McpSamplingService } from '../../common/mcpSamplingService.js';
-import { ElicitationKind, IMcpElicitationService, IMcpSamplingService, ISamplingResult, McpConnectionState, McpError, McpServerDefinition, McpServerLaunch, McpServerTransportType } from '../../common/mcpTypes.js';
+import { ElicitationKind, IMcpElicitationService, IMcpSamplingService, ISamplingResult, McpConnectionState, McpError, McpServerDefinition, McpServerLaunch, McpServerTransportType, UserInteractionRequiredError } from '../../common/mcpTypes.js';
 import { MCP } from '../../common/modelContextProtocol.js';
 import { TestMcpMessageTransport, TestMcpRegistry } from './mcpRegistryTypes.js';
 
@@ -864,6 +866,44 @@ suite('Workbench - MCP - McpService', () => {
 			beforeDiscovery: { working: true, serverCount: 0 },
 			requiringInteraction: [],
 			servers: [{ state: McpConnectionState.Kind.Running, toolCount: 1 }],
+		});
+	});
+
+	test('a failed start reports the error and does not block later starts', async () => {
+		const { mcpService, registry, instantiationService } = createMcpService();
+		const notificationService = new TestNotificationService();
+		const warn = sinon.spy(notificationService, 'warn');
+		instantiationService.stub(INotificationService, notificationService);
+		let starts = 0;
+		// Unlike the default delegate, this transport never changes to Running after the error.
+		registry.delegates.set([{
+			...registry.delegates.get()[0],
+			start: () => {
+				starts++;
+				const transport = new TestMcpMessageTransport();
+				transport.setConnectionState({ state: McpConnectionState.Kind.Error, message: 'failed to start' });
+				return transport;
+			},
+		}], undefined);
+		mcpService.updateCollectedServers();
+		const server = mcpService.servers.get()[0];
+
+		const state = await raceTimeout(server.start(), 1000);
+		const warningsAfterNormalStart = warn.callCount;
+		const quietError = await raceTimeout(server.start({ errorOnUserInteraction: true }).then(() => undefined, error => error), 1000);
+
+		assert.deepStrictEqual({
+			state: state?.state,
+			starts,
+			warningsAfterNormalStart,
+			warnings: warn.callCount,
+			quietError: quietError instanceof UserInteractionRequiredError,
+		}, {
+			state: McpConnectionState.Kind.Error,
+			starts: 2,
+			warningsAfterNormalStart: 1,
+			warnings: 1,
+			quietError: true,
 		});
 	});
 
