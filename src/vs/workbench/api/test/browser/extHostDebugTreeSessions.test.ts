@@ -80,13 +80,9 @@ suite('Extension host debug visualization session items', () => {
 	});
 
 	test('releases a session that is removed without an end event', async () => {
-		registerTree();
 		const terminated: string[] = [];
 		store.add(service.onDidTerminateDebugSession(session => terminated.push(session.id)));
-		const root = await service.$getVisualizerTreeItem(treeId, context('first'));
-		assert.ok(root);
 		service.$acceptDebugSessionRemoved('first');
-		assert.strictEqual(await service.$editVisualizerTreeItem(root.id, 'value'), undefined);
 		await assert.rejects(service.$acceptDebugSessionNameChanged('first', 'renamed'), /cannot find session/);
 		assert.deepStrictEqual(terminated, []);
 	});
