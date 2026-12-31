@@ -101,6 +101,30 @@ suite('Files - OpenEditorsView', () => {
 		]);
 	});
 
+	test('releases the actions of group rows when the view is disposed', async () => {
+		const instantiationService = workbenchInstantiationService(undefined, store);
+		instantiationService.stubInstance(CloseEditorAction, { id: CloseEditorAction.ID });
+		instantiationService.stubInstance(UnpinEditorAction, { id: UnpinEditorAction.ID });
+		instantiationService.stub(IOpenerService, {});
+		instantiationService.stub(IViewDescriptorService, {
+			onDidChangeLocation: Event.None,
+			getViewLocationById: () => ViewContainerLocation.Sidebar,
+			getViewDescriptorById: () => null,
+			getViewContainerByViewId: () => upcastPartial<ViewContainer>({ id: 'testExplorerContainer' }),
+			getDefaultContainerById: () => null,
+			getViewContainerModel: () => upcastPartial<IViewContainerModel>({ visibleViewDescriptors: [], onDidChangeContainerInfo: Event.None, onDidChangeAllViewDescriptors: Event.None }),
+		});
+		instantiationService.stub(IEditorGroupsService, new TestEditorGroupsService([new TestEditorGroupView(1), new TestEditorGroupView(2)]));
+
+		const view = store.add(instantiationService.createInstance(OpenEditorsView, { id: OpenEditorsView.ID, title: 'Open Editors' }));
+		view.render();
+		view.layout(200);
+		await timeout(0);
+
+		// The leak check of this suite covers the actions of the rendered rows
+		assert.strictEqual(view.element.querySelectorAll('.editor-group').length, 2);
+	});
+
 	test('preserves multi-selection when an editor is refreshed', () => {
 		const group = new TestEditorGroupView(1);
 		const firstEditor = store.add(new TestEditorInput(URI.parse('test:/first'), 'testEditor'));

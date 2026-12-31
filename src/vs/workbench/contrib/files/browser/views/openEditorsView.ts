@@ -27,7 +27,7 @@ import { IListVirtualDelegate, IListRenderer, IListContextMenuEvent, IListDragAn
 import { ResourceLabels, IResourceLabel } from '../../../../browser/labels.js';
 import { ActionBar } from '../../../../../base/browser/ui/actionbar/actionbar.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
-import { DisposableMap, IDisposable, dispose } from '../../../../../base/common/lifecycle.js';
+import { DisposableMap, DisposableStore, IDisposable, dispose } from '../../../../../base/common/lifecycle.js';
 import { MenuId, Action2, registerAction2, MenuRegistry } from '../../../../../platform/actions/common/actions.js';
 import { OpenEditorsDirtyEditorContext, OpenEditorsGroupContext, OpenEditorsReadonlyEditorContext, SAVE_ALL_LABEL, SAVE_ALL_COMMAND_ID, NEW_UNTITLED_FILE_COMMAND_ID, OpenEditorsSelectedFileOrUntitledContext } from '../fileConstants.js';
 import { ResourceContextKey, MultipleEditorGroupsContext } from '../../../../common/contextkeys.js';
@@ -653,6 +653,7 @@ interface IEditorGroupTemplateData {
 	root: HTMLElement;
 	name: HTMLSpanElement;
 	actionBar: ActionBar;
+	disposables: DisposableStore;
 	editorGroup: IEditorGroup;
 }
 
@@ -703,13 +704,14 @@ class EditorGroupRenderer implements IListRenderer<IEditorGroup, IEditorGroupTem
 		const editorGroupTemplate: IEditorGroupTemplateData = Object.create(null);
 		editorGroupTemplate.root = dom.append(container, $('.editor-group'));
 		editorGroupTemplate.name = dom.append(editorGroupTemplate.root, $('span.name'));
-		editorGroupTemplate.actionBar = new ActionBar(container);
+		editorGroupTemplate.disposables = new DisposableStore();
+		editorGroupTemplate.actionBar = editorGroupTemplate.disposables.add(new ActionBar(container));
 
-		const saveAllInGroupAction = this.instantiationService.createInstance(SaveAllInGroupAction, SaveAllInGroupAction.ID, SaveAllInGroupAction.LABEL);
+		const saveAllInGroupAction = editorGroupTemplate.disposables.add(this.instantiationService.createInstance(SaveAllInGroupAction, SaveAllInGroupAction.ID, SaveAllInGroupAction.LABEL));
 		const saveAllInGroupKey = this.keybindingService.lookupKeybinding(saveAllInGroupAction.id);
 		editorGroupTemplate.actionBar.push(saveAllInGroupAction, { icon: true, label: false, keybinding: saveAllInGroupKey ? saveAllInGroupKey.getLabel() : undefined });
 
-		const closeGroupAction = this.instantiationService.createInstance(CloseGroupAction, CloseGroupAction.ID, CloseGroupAction.LABEL);
+		const closeGroupAction = editorGroupTemplate.disposables.add(this.instantiationService.createInstance(CloseGroupAction, CloseGroupAction.ID, CloseGroupAction.LABEL));
 		const closeGroupActionKey = this.keybindingService.lookupKeybinding(closeGroupAction.id);
 		editorGroupTemplate.actionBar.push(closeGroupAction, { icon: true, label: false, keybinding: closeGroupActionKey ? closeGroupActionKey.getLabel() : undefined });
 
@@ -723,7 +725,7 @@ class EditorGroupRenderer implements IListRenderer<IEditorGroup, IEditorGroupTem
 	}
 
 	disposeTemplate(templateData: IEditorGroupTemplateData): void {
-		templateData.actionBar.dispose();
+		templateData.disposables.dispose();
 	}
 }
 
