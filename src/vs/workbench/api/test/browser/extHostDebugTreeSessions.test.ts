@@ -79,6 +79,14 @@ suite('Extension host debug visualization session items', () => {
 		assert.strictEqual(await service.$editVisualizerTreeItem(child.id, 'value'), undefined);
 	});
 
+	test('releases a session that is removed without an end event', async () => {
+		const terminated: string[] = [];
+		store.add(service.onDidTerminateDebugSession(session => terminated.push(session.id)));
+		service.$acceptDebugSessionRemoved('first');
+		await assert.rejects(service.$acceptDebugSessionNameChanged('first', 'renamed'), /cannot find session/);
+		assert.deepStrictEqual(terminated, []);
+	});
+
 	test('does not cache a root returned after its session ends', async () => {
 		const result = new DeferredPromise<vscode.DebugTreeItem>();
 		registerTree({ getTreeItem: () => result.p });

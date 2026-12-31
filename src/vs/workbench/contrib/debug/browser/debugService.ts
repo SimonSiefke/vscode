@@ -781,6 +781,12 @@ export class DebugService implements IDebugService {
 				this.disposables.delete(listenerDisposables);
 			}
 		}));
+		listenerDisposables.add(this.onWillNewSession(() => {
+			// A session that failed to start does not end by itself. The model removes it when a similar session is added.
+			if (session.state === State.Inactive && !this.model.getSessions(true).includes(session)) {
+				this.disposables.delete(listenerDisposables);
+			}
+		}));
 		listenerDisposables.add(session.onDidEndAdapter(async adapterExitEvent => {
 
 			if (adapterExitEvent) {

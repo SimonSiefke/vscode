@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { raceTimeout } from '../../../../base/common/async.js';
-import { Event } from '../../../../base/common/event.js';
+import { DeferredPromise, raceTimeout } from '../../../../base/common/async.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
 import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { upcastPartial } from '../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
@@ -38,7 +38,7 @@ import { IWorkspaceEditingService } from '../../../services/workspaces/common/wo
 import { workbenchInstantiationService } from '../../../test/browser/workbenchTestServices.js';
 import { TestActivityService, TestWorkspaceTrustRequestService, mock } from '../../../test/common/workbenchTestServices.js';
 import { MainThreadDebugService } from '../../browser/mainThreadDebugService.js';
-import { ExtHostDebugServiceShape } from '../../common/extHost.protocol.js';
+import { ExtHostDebugServiceShape, IDebugSessionDto } from '../../common/extHost.protocol.js';
 import { SingleProxyRPCProtocol } from '../common/testRPCProtocol.js';
 
 suite('MainThreadDebugService', () => {
@@ -172,9 +172,62 @@ suite('MainThreadDebugService', () => {
 		assert.deepStrictEqual(removeCalls, [['a', 'b', 'c']]);
 	});
 
-	suite('restart', () => {
+	test('releases only a session that failed to start and is not in the model any more', () => {
+		const onWillNewSession = store.add(new Emitter<IDebugSession>());
+		const onDidNewSession = store.add(new Emitter<IDebugSession>());
+		let sessions: IDebugSession[] = [];
+		const model = new class extends mock<IDebugModel>() {
+			override readonly onDidChangeBreakpoints = Event.None;
+			override getBreakpoints() { return []; }
+			override getFunctionBreakpoints() { return []; }
+			override getDataBreakpoints() { return []; }
+			override getSessions(includeInactive?: boolean) { return includeInactive ? sessions : []; }
+		};
+		const viewModel = new class extends mock<IViewModel>() {
+			override readonly onDidFocusSession = Event.None;
+			override readonly onDidFocusThread = Event.None;
+			override readonly onDidFocusStackFrame = Event.None;
+		};
+		const debugService = new class extends mock<IDebugService>() {
+			override readonly onDidNewSession = onDidNewSession.event;
+			override readonly onWillNewSession = onWillNewSession.event;
+			override readonly onDidEndSession = Event.None;
+			override getModel() { return model; }
+			override getViewModel() { return viewModel; }
+		};
+		const removed: string[] = [];
+		const proxy = new class extends mock<ExtHostDebugServiceShape>() {
+			override $acceptDebugSessionStarted(): void { }
+			override $acceptDebugSessionRemoved(id: string): void { removed.push(id); }
+		};
+		const mainThread = store.add(new MainThreadDebugService(SingleProxyRPCProtocol(proxy), debugService, new (mock<IDebugVisualizerService>())()));
+		const disposed: string[] = [];
+		const start = (id: string, ...kept: IDebugSession[]) => {
+			const session = upcastPartial<IDebugSession>({
+				getId: () => id,
+				onDidCustomEvent: () => toDisposable(() => disposed.push(id)),
+				onDidChangeName: Event.None,
+				onDidEndAdapter: Event.None
+			});
+			// The model removes the sessions that are not kept, as if they had the same name
+			sessions = [...kept, session];
+			onWillNewSession.fire(session);
+			mainThread.$sessionCached(id);
+			return session;
+		};
+
+		start('failed');
+		const starting = start('starting');
+		onDidNewSession.fire(start('started', starting));
+		start('next', starting);
+
+		assert.deepStrictEqual({ disposed, removed }, { disposed: ['failed'], removed: ['failed'] });
+	});
+
+	suite('session lifecycle', () => {
 		let service: DebugService;
 		let taskResult: TaskRunResult;
+		let runTask: () => Promise<null>;
 		let createDebugAdapter: (session: IDebugSession) => IDebugAdapter;
 
 		class RestartDebugAdapter extends MockDebugAdapter {
@@ -208,6 +261,7 @@ suite('MainThreadDebugService', () => {
 
 		setup(() => {
 			taskResult = TaskRunResult.Success;
+			runTask = async () => null;
 			adapter = store.add(new RestartDebugAdapter());
 			createDebugAdapter = () => adapter;
 			const instantiationService = workbenchInstantiationService({
@@ -243,7 +297,7 @@ suite('MainThreadDebugService', () => {
 				resolveDebugConfigurationWithSubstitutedVariables: async (_folder, _type, config) => config
 			});
 			instantiationService.stubInstance(DebugTaskRunner, {
-				runTask: async () => null,
+				runTask: () => runTask(),
 				runTaskAndCheckErrors: async () => taskResult
 			});
 			instantiationService.stubInstance(DebugTelemetry, {
@@ -308,6 +362,86 @@ suite('MainThreadDebugService', () => {
 
 			const response = await raceTimeout(session.evaluate('answer', undefined, 'repl'), 1000);
 			assert.strictEqual(response?.body.result, '=answer');
+		});
+
+		test('ends a session that failed to start when it is stopped', async () => {
+			createDebugAdapter = () => { throw Object.assign(new Error('adapter failed'), { showUser: false }); };
+			const ended: string[] = [];
+			store.add(service.onDidEndSession(e => ended.push(e.session.getId())));
+
+			for (const name of ['first', 'second']) {
+				await service.startDebugging(undefined, { name, type: 'mock', request: 'launch' }, undefined, false);
+			}
+			const [session] = service.getModel().getSessions(true);
+			// for example because another session of its compound is stopped
+			await session.terminate();
+
+			assert.deepStrictEqual(ended, [session.getId()]);
+		});
+
+		test('releases a failed session when a similar session is started', async () => {
+			const handles: number[] = [];
+			const cached: string[] = [];
+			const removed: string[] = [];
+			const errors: string[] = [];
+			const proxy = new class extends mock<ExtHostDebugServiceShape>() {
+				override async $startDASession(handle: number, session: IDebugSessionDto): Promise<void> {
+					const id = typeof session === 'string' ? session : session.id;
+					handles.push(handle);
+					cached.push(id);
+					mainThread.$sessionCached(id);
+					throw Object.assign(new Error('adapter failed'), { showUser: false });
+				}
+				override $sendDAMessage(): void { }
+				override async $stopDASession(): Promise<void> { }
+				override $acceptDebugSessionRemoved(id: string): void { removed.push(id); }
+			};
+			const mainThread = store.add(new MainThreadDebugService(SingleProxyRPCProtocol(proxy), service, new (mock<IDebugVisualizerService>())()));
+			createDebugAdapter = session => {
+				const debugAdapter = store.add(mainThread.createDebugAdapter(session));
+				store.add(debugAdapter.onError(() => errors.push(session.getId())));
+				return debugAdapter;
+			};
+			const unsubscribed: string[] = [];
+			store.add(service.onWillNewSession(session => {
+				// The debug service listens to this event until it releases the session
+				Object.defineProperty(session, 'onDidChangeState', { value: () => toDisposable(() => unsubscribed.push(session.getId())) });
+			}));
+
+			for (let i = 0; i < 2; i++) {
+				await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
+			}
+			for (const handle of handles) {
+				mainThread.$acceptDAError(handle, 'Error', 'late error', '');
+			}
+
+			// The last session is still known, because the model keeps it for the debug console
+			assert.deepStrictEqual({ removed, errors, unsubscribed }, { removed: [cached[0]], errors: [cached[1]], unsubscribed: [cached[0]] });
+		});
+
+		test('keeps a stopped failed session known until its post debug task is done', async () => {
+			const task = new DeferredPromise<null>();
+			runTask = () => task.p;
+			const calls: string[] = [];
+			const proxy = new class extends mock<ExtHostDebugServiceShape>() {
+				override $acceptDebugSessionTerminated(session: IDebugSessionDto): void { calls.push(typeof session === 'string' ? 'known session ended' : 'unknown session ended'); }
+				override $acceptDebugSessionRemoved(): void { calls.push('removed'); }
+			};
+			const mainThread = store.add(new MainThreadDebugService(SingleProxyRPCProtocol(proxy), service, new (mock<IDebugVisualizerService>())()));
+			createDebugAdapter = session => {
+				mainThread.$sessionCached(session.getId());
+				throw Object.assign(new Error('adapter failed'), { showUser: false });
+			};
+			const config = { name: 'mock', type: 'mock', request: 'launch', postDebugTask: 'task' };
+			await service.startDebugging(undefined, config, undefined, false);
+			await service.getModel().getSessions(true)[0].terminate();
+			await service.startDebugging(undefined, config, undefined, false);
+
+			const ended = Event.toPromise(service.onDidEndSession);
+			await task.complete(null);
+			await ended;
+
+			assert.deepStrictEqual(calls, ['known session ended']);
 		});
 
 		test('ends a terminated session when restart tasks fail', async () => {

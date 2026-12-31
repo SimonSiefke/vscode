@@ -43,7 +43,9 @@ export class MainThreadDebugService implements MainThreadDebugServiceShape, IDeb
 
 		const sessionListeners = new DisposableMap<IDebugSession, DisposableStore>();
 		this._toDispose.add(sessionListeners);
+		const startingSessions = new Set<IDebugSession>();
 		this._toDispose.add(debugService.onDidNewSession(session => {
+			startingSessions.delete(session);
 			this._proxy.$acceptDebugSessionStarted(this.getSessionDto(session));
 			const store = sessionListeners.get(session);
 			store?.add(session.onDidChangeName(name => {
@@ -52,14 +54,31 @@ export class MainThreadDebugService implements MainThreadDebugServiceShape, IDeb
 		}));
 		// Need to start listening early to new session events because a custom event can come while a session is initialising
 		this._toDispose.add(debugService.onWillNewSession(session => {
+			// A session that failed to start does not end by itself. The model removes it when a similar session is added, so release it here.
+			const sessions = debugService.getModel().getSessions(true);
+			for (const failed of startingSessions) {
+				if (!sessions.includes(failed)) {
+					startingSessions.delete(failed);
+					sessionListeners.deleteAndDispose(failed);
+					this.removeDebugAdapters(failed);
+					if (this._extHostKnownSessions.delete(failed.getId())) {
+						this._proxy.$acceptDebugSessionRemoved(failed.getId());
+					}
+				}
+			}
+			startingSessions.add(session);
+
 			let store = sessionListeners.get(session);
 			if (!store) {
 				store = new DisposableStore();
 				sessionListeners.set(session, store);
 			}
 			store.add(session.onDidCustomEvent(event => this._proxy.$acceptDebugSessionCustomEvent(this.getSessionDto(session), event)));
+			// It can take some time until the end of the session is reported, for example because of a post debug task
+			store.add(session.onDidEndAdapter(() => startingSessions.delete(session)));
 		}));
 		this._toDispose.add(debugService.onDidEndSession(({ session, restart }) => {
+			startingSessions.delete(session);
 			this._proxy.$acceptDebugSessionTerminated(this.getSessionDto(session));
 			this._extHostKnownSessions.delete(session.getId());
 
@@ -69,12 +88,7 @@ export class MainThreadDebugService implements MainThreadDebugServiceShape, IDeb
 			}
 
 			// any restarted session will create a new DA, so always throw the old one away.
-			for (const [handle, value] of this._debugAdapters) {
-				if (value.session === session) {
-					this._debugAdapters.delete(handle);
-					// break;
-				}
-			}
+			this.removeDebugAdapters(session);
 		}));
 		this._toDispose.add(debugService.getViewModel().onDidFocusSession(session => {
 			this._proxy.$acceptDebugSessionActiveChanged(this.getSessionDto(session));
@@ -189,6 +203,14 @@ export class MainThreadDebugService implements MainThreadDebugServiceShape, IDeb
 		const da = new ExtensionHostDebugAdapter(this, handle, this._proxy, session);
 		this._debugAdapters.set(handle, da);
 		return da;
+	}
+
+	private removeDebugAdapters(session: IDebugSession): void {
+		for (const [handle, value] of this._debugAdapters) {
+			if (value.session === session) {
+				this._debugAdapters.delete(handle);
+			}
+		}
 	}
 
 	substituteVariables(folder: IWorkspaceFolder | undefined, config: IConfig): Promise<IConfig> {
