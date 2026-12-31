@@ -13,7 +13,6 @@ import { autorun, observableValue, waitForState } from '../../../../../base/comm
 import { StopWatch } from '../../../../../base/common/stopwatch.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
-import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ConfigurationTarget, IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
@@ -870,31 +869,43 @@ suite('Workbench - MCP - McpService', () => {
 		});
 	});
 
-	test('a failed start finishes and the server can be started again', () => runWithFakedTimers({}, async () => {
+	test('a failed start reports the error and does not block later starts', async () => {
 		const { mcpService, registry, instantiationService } = createMcpService();
-		instantiationService.stub(INotificationService, new TestNotificationService());
-		let transports = 0;
-		registry.makeTestTransport = () => {
-			transports++;
-			const transport = new TestMcpMessageTransport();
-			transport.setConnectionState({ state: McpConnectionState.Kind.Error, message: 'failed to start' });
-			return transport;
-		};
+		const notificationService = new TestNotificationService();
+		const warn = sinon.spy(notificationService, 'warn');
+		instantiationService.stub(INotificationService, notificationService);
+		let starts = 0;
+		// Unlike the default delegate, this transport never changes to Running after the error.
+		registry.delegates.set([{
+			...registry.delegates.get()[0],
+			start: () => {
+				starts++;
+				const transport = new TestMcpMessageTransport();
+				transport.setConnectionState({ state: McpConnectionState.Kind.Error, message: 'failed to start' });
+				return transport;
+			},
+		}], undefined);
 		mcpService.updateCollectedServers();
 		const server = mcpService.servers.get()[0];
 
-		const states = [
-			await raceTimeout(server.start(), 1000),
-			await raceTimeout(server.start(), 1000),
-		].map(state => state?.state);
+		const state = await raceTimeout(server.start(), 1000);
+		const warningsAfterNormalStart = warn.callCount;
 		const quietError = await raceTimeout(server.start({ errorOnUserInteraction: true }).then(() => undefined, error => error), 1000);
 
-		assert.deepStrictEqual({ states, transports, quietError: quietError instanceof UserInteractionRequiredError }, {
-			states: [McpConnectionState.Kind.Error, McpConnectionState.Kind.Error],
-			transports: 3,
+		assert.deepStrictEqual({
+			state: state?.state,
+			starts,
+			warningsAfterNormalStart,
+			warnings: warn.callCount,
+			quietError: quietError instanceof UserInteractionRequiredError,
+		}, {
+			state: McpConnectionState.Kind.Error,
+			starts: 2,
+			warningsAfterNormalStart: 1,
+			warnings: 1,
 			quietError: true,
 		});
-	}));
+	});
 
 	test('does not notify servers observers when the collection is unchanged', () => {
 		const { mcpService, registry } = createMcpService();
