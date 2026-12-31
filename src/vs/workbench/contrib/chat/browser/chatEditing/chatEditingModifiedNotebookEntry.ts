@@ -507,13 +507,10 @@ export class ChatEditingModifiedNotebookEntry extends AbstractChatEditingModifie
 
 	/** Returns the state before the new state was set. */
 	private _restoreFromUndoRedo(snapshot: string, state: ModifiedFileEntryState): ModifiedFileEntryState {
-		this._isEditFromUs = true;
-		try {
+		this._applyEditsSync(() => {
 			restoreSnapshot(this.modifiedModel, snapshot);
 			restoreSnapshot(this.originalModel, snapshot);
-		} finally {
-			this._isEditFromUs = false;
-		}
+		});
 		const previousState = this._stateObs.get();
 		this._stateObs.set(state, undefined);
 		this.updateCellDiffInfo([], undefined);

@@ -4,26 +4,21 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { Event } from '../../../../../../base/common/event.js';
-import { Disposable, IReference } from '../../../../../../base/common/lifecycle.js';
+import { timeout } from '../../../../../../base/common/async.js';
+import { DisposableStore, ImmortalReference } from '../../../../../../base/common/lifecycle.js';
 import { ResourceMap, ResourceSet } from '../../../../../../base/common/map.js';
 import { Schemas } from '../../../../../../base/common/network.js';
 import { ITransaction, ObservablePromise, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
-import { mock } from '../../../../../../base/test/common/mock.js';
+import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { nullDocumentDiff } from '../../../../../../editor/common/diff/documentDiffProvider.js';
 import { ITextModel } from '../../../../../../editor/common/model.js';
-import { IResolvedTextEditorModel, ITextModelService } from '../../../../../../editor/common/services/resolverService.js';
-import { IAgentHostConnectionsService } from '../../../../../../platform/agentHost/common/agentHostConnectionsService.js';
-import { IFileService } from '../../../../../../platform/files/common/files.js';
+import { ITextModelService } from '../../../../../../editor/common/services/resolverService.js';
 import { IUndoRedoService } from '../../../../../../platform/undoRedo/common/undoRedo.js';
 import { SaveReason } from '../../../../../common/editor.js';
 import { IFilesConfigurationService } from '../../../../../services/filesConfiguration/common/filesConfigurationService.js';
-import { IAiEditTelemetryService } from '../../../../editTelemetry/browser/telemetry/aiEditTelemetry/aiEditTelemetryService.js';
 import { NotebookTextModel } from '../../../../notebook/common/model/notebookTextModel.js';
-import { INotebookEditorModelResolverService } from '../../../../notebook/common/notebookEditorModelResolverService.js';
-import { INotebookEditorWorkerService } from '../../../../notebook/common/services/notebookWorkerService.js';
 import { setupInstantiationService } from '../../../../notebook/test/browser/testNotebookEditor.js';
 import { CellEditType, CellKind, ICell, ICellEditOperation, IResolvedNotebookEditorModel, NotebookCellsChangeType } from '../../../../notebook/common/notebookCommon.js';
 import { ChatEditingModifiedNotebookEntry } from '../../../browser/chatEditing/chatEditingModifiedNotebookEntry.js';
@@ -1996,49 +1991,36 @@ suite('ChatEditingModifiedNotebookEntry', function () {
 	suite('Undo', function () {
 		const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-		function createEntry() {
+		function createEntry(entryStore: Pick<DisposableStore, 'add'> = store) {
 			const instantiationService = setupInstantiationService(store);
-			instantiationService.stub(IFileService, new class extends mock<IFileService>() {
-				override readonly onDidFilesChange = Event.None;
-				override watch() { return Disposable.None; }
-			});
-			instantiationService.stub(IFilesConfigurationService, new class extends mock<IFilesConfigurationService>() { });
-			instantiationService.stub(IChatService, new class extends mock<IChatService>() {
-				override notifyUserAction() { }
-			});
-			instantiationService.stub(ITextModelService, new class extends mock<ITextModelService>() {
-				// the text models of the cells are not needed here
-				override createModelReference() { return new Promise<IReference<IResolvedTextEditorModel>>(() => { }); }
-			});
-			instantiationService.stub(INotebookEditorWorkerService, new class extends mock<INotebookEditorWorkerService>() { });
-			instantiationService.stub(INotebookEditorModelResolverService, new class extends mock<INotebookEditorModelResolverService>() { });
-			instantiationService.stub(IAiEditTelemetryService, new class extends mock<IAiEditTelemetryService>() { });
-			instantiationService.stub(IAgentHostConnectionsService, new class extends mock<IAgentHostConnectionsService>() { });
+			instantiationService.stub(IFilesConfigurationService, { getAutoSaveConfiguration: () => ({}) });
+			instantiationService.stub(IChatService, { notifyUserAction() { } });
+			// the text models of the cells are not needed here
+			instantiationService.stub(ITextModelService, { createModelReference: () => new Promise<never>(() => { }) });
 
-			const createNotebook = (scheme: string) => store.add(instantiationService.createInstance(NotebookTextModel, 'notebook', URI.from({ scheme, path: '/test.ipynb' }), [], {}, {
-				transientCellMetadata: {}, transientDocumentMetadata: {}, transientOutputs: false, cellContentMetadata: {}
+			const createReference = (scheme: string) => new ImmortalReference(upcastPartial<IResolvedNotebookEditorModel>({
+				notebook: store.add(instantiationService.createInstance(NotebookTextModel, 'notebook', URI.from({ scheme, path: '/test.ipynb' }), [], {}, {
+					transientCellMetadata: {}, transientDocumentMetadata: {}, transientOutputs: false, cellContentMetadata: {}
+				}))
 			}));
-			const createReference = (notebook: NotebookTextModel): IReference<IResolvedNotebookEditorModel> => ({
-				object: new class extends mock<IResolvedNotebookEditorModel>() { override readonly notebook = notebook; },
-				dispose() { }
-			});
-			const modified = createNotebook('test');
-			const original = createNotebook('original');
-			const entry = store.add(instantiationService.createInstance(
+			// an untitled notebook is not watched and not saved
+			const modifiedReference = createReference(Schemas.untitled);
+			const modified = modifiedReference.object.notebook;
+			const entry = entryStore.add(instantiationService.createInstance(
 				ChatEditingModifiedNotebookEntry,
-				createReference(modified),
-				createReference(original),
+				modifiedReference,
+				createReference('original'),
 				{ collapse() { } },
 				undefined,
-				new class extends mock<IModifiedEntryTelemetryInfo>() { override readonly sessionResource = URI.parse('chat:/session'); },
+				upcastPartial<IModifiedEntryTelemetryInfo>({ sessionResource: URI.parse('chat:/session') }),
 				ChatEditKind.Modified,
 				createSnapshot(modified, undefined, 1024),
 			));
-			const response = new class extends mock<IChatResponseModel>() {
-				override readonly requestId = 'request';
-				override readonly isInProgress = observableValue('isInProgress', true);
-				override readonly session = new class extends mock<IChatResponseModel['session']>() { override getRequests() { return []; } };
-			};
+			const response = upcastPartial<IChatResponseModel>({
+				requestId: 'request',
+				isInProgress: observableValue('isInProgress', true),
+				session: upcastPartial<IChatResponseModel['session']>({ getRequests: () => [] }),
+			});
 			const insertCell = () => modified.applyEdits([{
 				editType: CellEditType.Replace, index: 0, count: 0,
 				cells: [{ cellKind: CellKind.Code, language: 'python', source: 'print(1)', mime: undefined, outputs: [] }]
@@ -2046,7 +2028,7 @@ suite('ChatEditingModifiedNotebookEntry', function () {
 			return { entry, modified, insertCell, response, undoRedoService: instantiationService.get(IUndoRedoService) };
 		}
 
-		test('undo and redo update the entry', async function () {
+		test('undo and redo update a pending entry', async function () {
 			const { entry, modified, insertCell, response, undoRedoService } = createEntry();
 			entry.acceptStreamingEditsStart(response, undefined, undefined);
 			insertCell();
@@ -2056,6 +2038,19 @@ suite('ChatEditingModifiedNotebookEntry', function () {
 
 			await undoRedoService.redo(modified.uri);
 			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [1, ModifiedFileEntryState.Rejected]);
+		});
+
+		test('undo rejects an accepted entry and redo accepts it again', async function () {
+			const { entry, modified, insertCell, response, undoRedoService } = createEntry();
+			entry.acceptStreamingEditsStart(response, undefined, undefined);
+			insertCell();
+			await entry.accept();
+
+			await undoRedoService.undo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [0, ModifiedFileEntryState.Rejected]);
+
+			await undoRedoService.redo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [1, ModifiedFileEntryState.Accepted]);
 		});
 
 		test('undo and redo only change the notebook after the entry is disposed', async function () {
@@ -2070,6 +2065,30 @@ suite('ChatEditingModifiedNotebookEntry', function () {
 
 			await undoRedoService.redo(modified.uri);
 			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [1, state]);
+		});
+
+		test('the undo history does not keep a disposed entry and its response in memory', async function () {
+			if (typeof globalThis.gc !== 'function') {
+				this.skip(); // Run the Electron suite with --js-flags=--expose-gc.
+			}
+
+			function createDisposedEntry() {
+				const entryStore = new DisposableStore();
+				const { entry, modified, response, undoRedoService } = createEntry(entryStore);
+				entry.acceptStreamingEditsStart(response, undefined, undefined);
+				entryStore.dispose();
+				return { canUndo: undoRedoService.canUndo(modified.uri), entry: new WeakRef(entry), response: new WeakRef(response) };
+			}
+
+			const { canUndo, entry, response } = createDisposedEntry();
+			// A WeakRef keeps its target alive until the end of the current job.
+			await timeout(0);
+			await globalThis.gc!({ type: 'major', execution: 'async' });
+
+			assert.deepStrictEqual(
+				{ canUndo, entryReleased: entry.deref() === undefined, responseReleased: response.deref() === undefined },
+				{ canUndo: true, entryReleased: true, responseReleased: true }
+			);
 		});
 	});
 
