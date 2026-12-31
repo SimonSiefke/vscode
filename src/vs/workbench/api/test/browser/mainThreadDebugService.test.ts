@@ -172,7 +172,7 @@ suite('MainThreadDebugService', () => {
 		assert.deepStrictEqual(removeCalls, [['a', 'b', 'c']]);
 	});
 
-	test('releases a session that failed to start, but not a started one that has not ended', () => {
+	test('releases only a session that failed to start and is not in the model any more', () => {
 		const onWillNewSession = store.add(new Emitter<IDebugSession>());
 		const onDidNewSession = store.add(new Emitter<IDebugSession>());
 		let sessions: IDebugSession[] = [];
@@ -181,7 +181,7 @@ suite('MainThreadDebugService', () => {
 			override getBreakpoints() { return []; }
 			override getFunctionBreakpoints() { return []; }
 			override getDataBreakpoints() { return []; }
-			override getSessions() { return sessions; }
+			override getSessions(includeInactive?: boolean) { return includeInactive ? sessions : []; }
 		};
 		const viewModel = new class extends mock<IViewModel>() {
 			override readonly onDidFocusSession = Event.None;
@@ -202,22 +202,24 @@ suite('MainThreadDebugService', () => {
 		};
 		const mainThread = store.add(new MainThreadDebugService(SingleProxyRPCProtocol(proxy), debugService, new (mock<IDebugVisualizerService>())()));
 		const disposed: string[] = [];
-		const start = (id: string) => {
+		const start = (id: string, ...kept: IDebugSession[]) => {
 			const session = upcastPartial<IDebugSession>({
 				getId: () => id,
 				onDidCustomEvent: () => toDisposable(() => disposed.push(id)),
-				onDidChangeName: Event.None
+				onDidChangeName: Event.None,
+				onDidEndAdapter: Event.None
 			});
-			// The model only keeps the new session, as if all sessions had the same name
-			sessions = [session];
+			// The model removes the sessions that are not kept, as if they had the same name
+			sessions = [...kept, session];
 			onWillNewSession.fire(session);
 			mainThread.$sessionCached(id);
 			return session;
 		};
 
 		start('failed');
-		onDidNewSession.fire(start('started'));
-		start('next');
+		const starting = start('starting');
+		onDidNewSession.fire(start('started', starting));
+		start('next', starting);
 
 		assert.deepStrictEqual({ disposed, removed }, { disposed: ['failed'], removed: ['failed'] });
 	});
@@ -367,7 +369,9 @@ suite('MainThreadDebugService', () => {
 			const ended: string[] = [];
 			store.add(service.onDidEndSession(e => ended.push(e.session.getId())));
 
-			await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
+			for (const name of ['first', 'second']) {
+				await service.startDebugging(undefined, { name, type: 'mock', request: 'launch' }, undefined, false);
+			}
 			const [session] = service.getModel().getSessions(true);
 			// for example because another session of its compound is stopped
 			await session.terminate();
@@ -398,8 +402,13 @@ suite('MainThreadDebugService', () => {
 				store.add(debugAdapter.onError(() => errors.push(session.getId())));
 				return debugAdapter;
 			};
+			const unsubscribed: string[] = [];
+			store.add(service.onWillNewSession(session => {
+				// The debug service listens to this event until it releases the session
+				Object.defineProperty(session, 'onDidChangeState', { value: () => toDisposable(() => unsubscribed.push(session.getId())) });
+			}));
 
-			for (let i = 0; i < 3; i++) {
+			for (let i = 0; i < 2; i++) {
 				await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
 			}
 			for (const handle of handles) {
@@ -407,25 +416,25 @@ suite('MainThreadDebugService', () => {
 			}
 
 			// The last session is still known, because the model keeps it for the debug console
-			assert.deepStrictEqual({ count: cached.length, removed, errors }, { count: 3, removed: cached.slice(0, 2), errors: cached.slice(2) });
+			assert.deepStrictEqual({ removed, errors, unsubscribed }, { removed: [cached[0]], errors: [cached[1]], unsubscribed: [cached[0]] });
 		});
 
-		test('keeps a started session known in the extension host until its post debug task is done', async () => {
+		test('keeps a stopped failed session known until its post debug task is done', async () => {
 			const task = new DeferredPromise<null>();
 			runTask = () => task.p;
-			createDebugAdapter = () => store.add(new MockDebugAdapter());
 			const calls: string[] = [];
 			const proxy = new class extends mock<ExtHostDebugServiceShape>() {
-				override $acceptDebugSessionStarted(session: IDebugSessionDto): void { mainThread.$sessionCached(typeof session === 'string' ? session : session.id); }
 				override $acceptDebugSessionTerminated(session: IDebugSessionDto): void { calls.push(typeof session === 'string' ? 'known session ended' : 'unknown session ended'); }
 				override $acceptDebugSessionRemoved(): void { calls.push('removed'); }
-				override $acceptDebugSessionActiveChanged(): void { }
-				override $acceptStackFrameFocus(): void { }
 			};
 			const mainThread = store.add(new MainThreadDebugService(SingleProxyRPCProtocol(proxy), service, new (mock<IDebugVisualizerService>())()));
+			createDebugAdapter = session => {
+				mainThread.$sessionCached(session.getId());
+				throw Object.assign(new Error('adapter failed'), { showUser: false });
+			};
 			const config = { name: 'mock', type: 'mock', request: 'launch', postDebugTask: 'task' };
 			await service.startDebugging(undefined, config, undefined, false);
-			await service.getModel().getSessions()[0].disconnect();
+			await service.getModel().getSessions(true)[0].terminate();
 			await service.startDebugging(undefined, config, undefined, false);
 
 			const ended = Event.toPromise(service.onDidEndSession);

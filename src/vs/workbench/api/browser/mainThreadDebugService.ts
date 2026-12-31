@@ -74,6 +74,8 @@ export class MainThreadDebugService implements MainThreadDebugServiceShape, IDeb
 				sessionListeners.set(session, store);
 			}
 			store.add(session.onDidCustomEvent(event => this._proxy.$acceptDebugSessionCustomEvent(this.getSessionDto(session), event)));
+			// It can take some time until the end of the session is reported, for example because of a post debug task
+			store.add(session.onDidEndAdapter(() => startingSessions.delete(session)));
 		}));
 		this._toDispose.add(debugService.onDidEndSession(({ session, restart }) => {
 			startingSessions.delete(session);
