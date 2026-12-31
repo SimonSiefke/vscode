@@ -1268,7 +1268,7 @@ export interface IChatSessionsService {
 	 * Get the default options for new sessions of this type, derived from option groups'
 	 * `selected` or `default` items.
 	 */
-	getNewChatSessionInputState(chatSessionType: string, sessionResource: URI): Promise<readonly IChatSessionProviderOptionGroup[] | undefined>;
+	getNewChatSessionInputState(chatSessionType: string, sessionResource: URI, token: CancellationToken): Promise<readonly IChatSessionProviderOptionGroup[] | undefined>;
 
 	/**
 	 * Creates a new chat session item using the controller's newChatSessionItemHandler.

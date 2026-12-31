@@ -281,6 +281,9 @@ export function applyCodexAgentHostPreference(contribution: IChatSessionsExtensi
 
 class ContributedChatSessionData extends Disposable {
 
+	/** Set when a new session was closed. Its input state was released, so it has to be requested again. */
+	needsInputState = false;
+
 	private readonly _optionsCache: ChatSessionOptionsMap;
 	public getOption(optionId: string): string | IChatSessionProviderOptionItem | undefined {
 		return this._optionsCache.get(optionId);
@@ -1399,7 +1402,7 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 		}
 		if (!pendingSession) {
 			const existingSessionData = this._sessions.get(sessionResource);
-			if (existingSessionData) {
+			if (existingSessionData && !existingSessionData.needsInputState) {
 				this._logService.trace(`[ChatSessionsService] getOrCreateChatSession: cache hit for ${sessionResource.toString()}`);
 				return existingSessionData.session;
 			}
@@ -1477,7 +1480,7 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 		// Check again after async provider resolution
 		{
 			const existingSessionData = this._sessions.get(sessionResource);
-			if (existingSessionData) {
+			if (existingSessionData && !existingSessionData.needsInputState) {
 				return existingSessionData.session;
 			}
 		}
@@ -1490,8 +1493,17 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 
 		let session: IChatSession;
 		const newSessionOptionGroups = isUntitledChatSession(sessionResource)
-			? await raceCancellationError(this.getNewChatSessionInputState(resolvedType, sessionResource), token)
+			? await raceCancellationError(this.getNewChatSessionInputState(resolvedType, sessionResource, token), token)
 			: undefined;
+
+		const reopenedSessionData = this._sessions.get(sessionResource);
+		if (reopenedSessionData?.needsInputState) {
+			// Keep the options that were picked before the session was closed, and send them to the new input state
+			reopenedSessionData.needsInputState = false;
+			this._onDidChangeSessionOptions.fire({ sessionResource, updates: new Map(reopenedSessionData.getAllOptions()) });
+			return reopenedSessionData.session;
+		}
+
 		if (isUntitledChatSession(sessionResource) && (newSessionOptionGroups || resolvedType.startsWith('agent-host-') || isRemoteAgentHostSessionType(resolvedType))) {
 			const options: ChatSessionOptionsMap = new Map();
 			for (const group of newSessionOptionGroups ?? []) {
@@ -1505,7 +1517,13 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 				onWillDispose: Event.None,
 				history: [],
 				options: options.size > 0 ? options : undefined,
-				dispose: () => { }
+				dispose: () => {
+					const sessionData = this._sessions.get(sessionResource);
+					// Agent host sessions have no input state
+					if (newSessionOptionGroups && sessionData?.session === session) {
+						sessionData.needsInputState = true;
+					}
+				}
 			};
 		} else {
 			this._logService.trace(`[ChatSessionsService] getOrCreateChatSession: resolving content from provider '${resolvedType}' for ${sessionResource.toString()}`);
@@ -1694,10 +1712,10 @@ export class ChatSessionsService extends Disposable implements IChatSessionsServ
 		return this._sessionTypeOptions.get(chatSessionType);
 	}
 
-	public async getNewChatSessionInputState(chatSessionType: string, sessionResource: URI): Promise<readonly IChatSessionProviderOptionGroup[] | undefined> {
+	public async getNewChatSessionInputState(chatSessionType: string, sessionResource: URI, token: CancellationToken): Promise<readonly IChatSessionProviderOptionGroup[] | undefined> {
 		const controllerData = this._itemControllers.get(chatSessionType);
 		if (controllerData?.controller.getNewChatSessionInputState) {
-			const groups = await controllerData.controller.getNewChatSessionInputState(sessionResource, CancellationToken.None);
+			const groups = await controllerData.controller.getNewChatSessionInputState(sessionResource, token);
 			if (groups?.length) {
 				this._sessionTypeOptions.set(chatSessionType, [...groups]);
 				this._onDidChangeOptionGroups.fire(chatSessionType);
