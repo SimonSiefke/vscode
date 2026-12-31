@@ -145,22 +145,11 @@ class NotebookEditorModelManager extends Disposable {
 
 		const cellHandlers = toDispose.add(new DisposableMap<NotebookCellTextModel>());
 		const addCellContentChangeHandler = (cell: NotebookCellTextModel) => {
-			if (cellHandlers.has(cell)) {
-				return; // undo and redo insert the same cell again
-			}
 			cellHandlers.set(cell, cell.onDidChangeContent((e) => {
 				if (typeof e === 'object' && e.type === 'model') {
 					this._proxy.$acceptCellModelChanged(modelUrl, cell.handle, e.event);
 				}
 			}));
-		};
-		const removeUnusedCellContentChangeHandlers = () => {
-			const cells = new Set(model.cells);
-			for (const cell of [...cellHandlers.keys()]) {
-				if (!cells.has(cell)) {
-					cellHandlers.deleteAndDispose(cell);
-				}
-			}
 		};
 
 		model.cells.forEach(cell => addCellContentChangeHandler(cell));
@@ -199,7 +188,6 @@ class NotebookEditorModelManager extends Disposable {
 									addCellContentChangeHandler(cell as NotebookCellTextModel);
 								}
 							}
-							removeUnusedCellContentChangeHandlers();
 							break;
 						}
 						case NotebookCellsChangeType.Move: {
@@ -224,6 +212,15 @@ class NotebookEditorModelManager extends Disposable {
 							dto.push(e);
 					}
 				});
+
+			if (cellHandlers.size > model.cells.length) {
+				const cells = new Set(model.cells);
+				for (const cell of cellHandlers.keys()) {
+					if (!cells.has(cell)) {
+						cellHandlers.deleteAndDispose(cell);
+					}
+				}
+			}
 
 			this._proxy.$acceptModelChanged(modelUrl.toString(), {
 				rawEvents: dto,
