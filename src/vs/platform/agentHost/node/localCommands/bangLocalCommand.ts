@@ -117,6 +117,11 @@ export class BangLocalCommand extends Disposable implements ILocalChatCommand {
 			};
 			const params: CreateTerminalParams = { channel: terminalUri, claim, name: displayName, cwd };
 			await ctx.terminalManager.createTerminal(params, { shell: shellPath, preventShellHistory: true, nonInteractive: true });
+			if (!ctx.getState(turnChannel)) {
+				// The chat was deleted while the shell started, so nothing else would dispose the terminal.
+				ctx.terminalManager.disposeTerminal(terminalUri);
+				return;
+			}
 			terminalCreated = true;
 			this._terminals.add(terminalUri);
 
