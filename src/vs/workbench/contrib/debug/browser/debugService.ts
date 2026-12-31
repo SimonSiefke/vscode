@@ -489,6 +489,19 @@ export class DebugService implements IDebugService {
 	 * gets the debugger for the type, resolves configurations by providers, substitutes variables and runs prelaunch tasks
 	 */
 	private async createSession(launch: ILaunch | undefined, config: IConfig | undefined, options?: IDebugSessionOptions): Promise<boolean> {
+		const sessionId = generateUuid();
+		let started = false;
+		try {
+			started = await this.resolveAndCreateSession(sessionId, launch, config, options);
+			return started;
+		} finally {
+			if (!started) {
+				this.sessionCancellationTokens.delete(sessionId);
+			}
+		}
+	}
+
+	private async resolveAndCreateSession(sessionId: string, launch: ILaunch | undefined, config: IConfig | undefined, options?: IDebugSessionOptions): Promise<boolean> {
 		// We keep the debug type in a separate variable 'type' so that a no-folder config has no attributes.
 		// Storing the type in the config would break extensions that assume that the no-folder case is indicated by an empty config.
 		let type: string | undefined;
@@ -537,7 +550,6 @@ export class DebugService implements IDebugService {
 		}
 
 		const initCancellationToken = new CancellationTokenSource();
-		const sessionId = generateUuid();
 		this.sessionCancellationTokens.set(sessionId, initCancellationToken);
 
 		const configByProviders = await this.configurationManager.resolveConfigurationByProviders(launch && launch.workspace ? launch.workspace.uri : undefined, type, config, initCancellationToken.token);

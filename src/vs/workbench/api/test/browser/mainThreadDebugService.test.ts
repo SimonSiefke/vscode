@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { raceTimeout } from '../../../../base/common/async.js';
+import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Event } from '../../../../base/common/event.js';
 import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { upcastPartial } from '../../../../base/test/common/mock.js';
@@ -176,6 +177,7 @@ suite('MainThreadDebugService', () => {
 		let service: DebugService;
 		let taskResult: TaskRunResult;
 		let createDebugAdapter: (session: IDebugSession) => IDebugAdapter;
+		let initTokens: CancellationToken[];
 
 		class RestartDebugAdapter extends MockDebugAdapter {
 			supportsRestartRequest = true;
@@ -210,6 +212,7 @@ suite('MainThreadDebugService', () => {
 			taskResult = TaskRunResult.Success;
 			adapter = store.add(new RestartDebugAdapter());
 			createDebugAdapter = () => adapter;
+			initTokens = [];
 			const instantiationService = workbenchInstantiationService({
 				configurationService: () => new TestConfigurationService({ debug: { console: { collapseIdenticalLines: true } } })
 			}, store);
@@ -239,10 +242,14 @@ suite('MainThreadDebugService', () => {
 				dispose: () => { },
 				onDidSelectConfiguration: Event.None,
 				selectedConfiguration: { launch: undefined, name: undefined, type: undefined, getConfig: async () => undefined },
-				resolveConfigurationByProviders: async (_folder, _type, config) => config,
+				resolveConfigurationByProviders: async (_folder, _type, config, token) => {
+					initTokens.push(token);
+					return config;
+				},
 				resolveDebugConfigurationWithSubstitutedVariables: async (_folder, _type, config) => config
 			});
 			instantiationService.stubInstance(DebugTaskRunner, {
+				cancel: () => { },
 				runTask: async () => null,
 				runTaskAndCheckErrors: async () => taskResult
 			});
@@ -308,6 +315,28 @@ suite('MainThreadDebugService', () => {
 
 			const response = await raceTimeout(session.evaluate('answer', undefined, 'repl'), 1000);
 			assert.strictEqual(response?.body.result, '=answer');
+		});
+
+		test('does not keep the cancellation token of a session that was not started', async () => {
+			taskResult = TaskRunResult.Failure;
+			const started = await service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false);
+
+			// stopping without a session cancels every start that is still pending
+			await service.stopSession(undefined);
+
+			assert.deepStrictEqual({ started, cancelled: initTokens.map(token => token.isCancellationRequested) }, { started: false, cancelled: [false] });
+		});
+
+		test('does not keep the cancellation token when a configuration provider fails', async () => {
+			service.getConfigurationManager().resolveConfigurationByProviders = async (_folder, _type, _config, token) => {
+				initTokens.push(token);
+				throw new Error('Provider failed');
+			};
+			await assert.rejects(service.startDebugging(undefined, { name: 'mock', type: 'mock', request: 'launch' }, undefined, false), /Provider failed/);
+
+			await service.stopSession(undefined);
+
+			assert.deepStrictEqual(initTokens.map(token => token.isCancellationRequested), [false]);
 		});
 
 		test('ends a terminated session when restart tasks fail', async () => {
