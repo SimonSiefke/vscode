@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { CancellationToken } from '../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../base/common/event.js';
 import { cloneAndChange } from '../../../base/common/objects.js';
 import { URI, UriComponents } from '../../../base/common/uri.js';
@@ -187,6 +188,13 @@ export interface ExtensionEventResult {
 	readonly applicationScoped?: boolean;
 }
 
+const readOnlyCommands = new Set(['getInstalled', 'getManifest', 'getTargetPlatform', 'getExtensionsControlManifest', 'zip', 'download']);
+
+interface PendingGetInstalled {
+	readonly result: Promise<ILocalExtension[]>;
+	serialized?: Promise<string>;
+}
+
 export class ExtensionManagementChannelClient extends CommontExtensionManagementService implements IExtensionManagementService {
 
 	declare readonly _serviceBrand: undefined;
@@ -206,17 +214,38 @@ export class ExtensionManagementChannelClient extends CommontExtensionManagement
 	protected readonly _onDidUpdateExtensionMetadata = this._register(new Emitter<DidUpdateExtensionMetadata>());
 	get onDidUpdateExtensionMetadata() { return this._onDidUpdateExtensionMetadata.event; }
 
+	private readonly channel: IChannel;
+	private readonly pendingGetInstalled = new Map<string, PendingGetInstalled>();
+
 	constructor(
-		private readonly channel: IChannel,
+		channel: IChannel,
 		productService: IProductService,
 		allowedExtensionsService: IAllowedExtensionsService,
 	) {
 		super(productService, allowedExtensionsService);
-		this._register(this.channel.listen<InstallExtensionEvent>('onInstallExtension')(e => this.onInstallExtensionEvent({ ...e, source: this.isUriComponents(e.source) ? URI.revive(e.source) : e.source, profileLocation: URI.revive(e.profileLocation) })));
-		this._register(this.channel.listen<readonly InstallExtensionResult[]>('onDidInstallExtensions')(results => this.onDidInstallExtensionsEvent(results.map(e => ({ ...e, local: e.local ? transformIncomingExtension(e.local, null) : e.local, source: this.isUriComponents(e.source) ? URI.revive(e.source) : e.source, profileLocation: URI.revive(e.profileLocation) })))));
-		this._register(this.channel.listen<UninstallExtensionEvent>('onUninstallExtension')(e => this.onUninstallExtensionEvent({ ...e, profileLocation: URI.revive(e.profileLocation) })));
-		this._register(this.channel.listen<DidUninstallExtensionEvent>('onDidUninstallExtension')(e => this.onDidUninstallExtensionEvent({ ...e, profileLocation: URI.revive(e.profileLocation) })));
-		this._register(this.channel.listen<DidUpdateExtensionMetadata>('onDidUpdateExtensionMetadata')(e => this.onDidUpdateExtensionMetadataEvent({ profileLocation: URI.revive(e.profileLocation), local: transformIncomingExtension(e.local, null) })));
+		this.channel = {
+			call: async <T>(command: string, arg?: unknown, cancellationToken?: CancellationToken) => {
+				if (readOnlyCommands.has(command)) {
+					return channel.call<T>(command, arg, cancellationToken);
+				}
+				this.pendingGetInstalled.clear();
+				try {
+					return await channel.call<T>(command, arg, cancellationToken);
+				} finally {
+					this.pendingGetInstalled.clear();
+				}
+			},
+			listen: <T>(event: string, arg?: unknown) => channel.listen<T>(event, arg),
+		};
+		const listen = <T>(event: string, listener: (event: T) => void) => this._register(this.channel.listen<T>(event)(e => {
+			this.pendingGetInstalled.clear();
+			listener(e);
+		}));
+		listen<InstallExtensionEvent>('onInstallExtension', e => this.onInstallExtensionEvent({ ...e, source: this.isUriComponents(e.source) ? URI.revive(e.source) : e.source, profileLocation: URI.revive(e.profileLocation) }));
+		listen<readonly InstallExtensionResult[]>('onDidInstallExtensions', results => this.onDidInstallExtensionsEvent(results.map(e => ({ ...e, local: e.local ? transformIncomingExtension(e.local, null) : e.local, source: this.isUriComponents(e.source) ? URI.revive(e.source) : e.source, profileLocation: URI.revive(e.profileLocation) }))));
+		listen<UninstallExtensionEvent>('onUninstallExtension', e => this.onUninstallExtensionEvent({ ...e, profileLocation: URI.revive(e.profileLocation) }));
+		listen<DidUninstallExtensionEvent>('onDidUninstallExtension', e => this.onDidUninstallExtensionEvent({ ...e, profileLocation: URI.revive(e.profileLocation) }));
+		listen<DidUpdateExtensionMetadata>('onDidUpdateExtensionMetadata', e => this.onDidUpdateExtensionMetadataEvent({ profileLocation: URI.revive(e.profileLocation), local: transformIncomingExtension(e.local, null) }));
 	}
 
 	protected onInstallExtensionEvent(event: InstallExtensionEvent): void {
@@ -301,9 +330,32 @@ export class ExtensionManagementChannelClient extends CommontExtensionManagement
 
 	}
 
-	getInstalled(type: ExtensionType | null = null, extensionsProfileResource?: URI, productVersion?: IProductVersion): Promise<ILocalExtension[]> {
-		return Promise.resolve(this.channel.call<ILocalExtension[]>('getInstalled', [type, extensionsProfileResource, productVersion, language]))
-			.then(extensions => extensions.map(extension => transformIncomingExtension(extension, null)));
+	async getInstalled(type: ExtensionType | null = null, extensionsProfileResource?: URI, productVersion?: IProductVersion): Promise<ILocalExtension[]> {
+		const key = JSON.stringify([type, extensionsProfileResource?.toString(), productVersion?.version, productVersion?.date]);
+		const pending = this.pendingGetInstalled.get(key);
+		if (pending) {
+			// Each IPC reply normally owns its manifest and other nested data. Preserve that isolation when sharing a reply.
+			pending.serialized ??= pending.result.then(extensions => JSON.stringify(extensions));
+			const extensions = JSON.parse(await pending.serialized) as ILocalExtension[];
+			return extensions.map(extension => transformIncomingExtension(extension, null));
+		}
+
+		const request: PendingGetInstalled = {
+			result: this.channel.call<ILocalExtension[]>('getInstalled', [type, extensionsProfileResource, productVersion, language]),
+		};
+		this.pendingGetInstalled.set(key, request);
+		try {
+			const extensions = await request.result;
+			if (request.serialized) {
+				// Take the snapshot before URI revival or a caller can change the original data.
+				await request.serialized;
+			}
+			return extensions.map(extension => transformIncomingExtension(extension, null));
+		} finally {
+			if (this.pendingGetInstalled.get(key) === request) {
+				this.pendingGetInstalled.delete(key);
+			}
+		}
 	}
 
 	updateMetadata(local: ILocalExtension, metadata: Partial<Metadata>, extensionsProfileResource?: URI): Promise<ILocalExtension> {
