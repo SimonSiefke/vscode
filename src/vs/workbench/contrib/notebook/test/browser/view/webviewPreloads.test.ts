@@ -5,8 +5,11 @@
 
 import assert from 'assert';
 import { mainWindow } from '../../../../../../base/browser/window.js';
+import { timeout } from '../../../../../../base/common/async.js';
 import { toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
+import { RenderOutputType } from '../../../browser/notebookBrowser.js';
+import { ToWebviewMessage } from '../../../browser/view/renderers/webviewMessages.js';
 import { preloadsScriptStr } from '../../../browser/view/renderers/webviewPreloads.js';
 
 interface IPostedWebviewMessage {
@@ -34,6 +37,7 @@ interface IWebviewHarness {
 	createOutputCell(cellId: string): HTMLElement;
 	createScrollableBox(parent: HTMLElement, id: string, overflowY: string, scrollHeight: number, clientHeight: number, scrollTop: number): HTMLElement;
 	dispatchWheel(target: Element, deltaY: number, preventDefault?: boolean): number;
+	sendMessage(message: ToWebviewMessage): Promise<void>;
 }
 
 function installIframeClock(win: ITestWebviewWindow): IFakeClock {
@@ -76,7 +80,7 @@ function installIframeClock(win: ITestWebviewWindow): IFakeClock {
 	};
 }
 
-suite('Notebook Webview Preloads Wheel Scrolling', () => {
+suite('Notebook Webview Preloads', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
 	async function setupWebview(): Promise<IWebviewHarness> {
@@ -183,6 +187,10 @@ suite('Notebook Webview Preloads Wheel Scrolling', () => {
 				}
 				target.dispatchEvent(event);
 				return postedMessages.filter(m => m.type === 'did-scroll-wheel').length - before;
+			},
+			async sendMessage(message: ToWebviewMessage): Promise<void> {
+				win.dispatchEvent(new MessageEvent('message', { data: message }));
+				await timeout(0); // outputs are created in a microtask
 			}
 		};
 	}
@@ -376,6 +384,59 @@ suite('Notebook Webview Preloads Wheel Scrolling', () => {
 		assert.deepStrictEqual(
 			{ innerScroll, innerSwallows, outerScrolls, outerSwallows, notebookScrolls },
 			{ innerScroll: 0, innerSwallows: 0, outerScrolls: 0, outerSwallows: 0, notebookScrolls: 1 }
+		);
+	});
+
+	function renderOutput(wv: IWebviewHarness, outputId: string): Promise<void> {
+		return wv.sendMessage({
+			type: 'html',
+			content: { type: RenderOutputType.Html, htmlContent: outputId },
+			cellId: 'cell-1',
+			outputId,
+			cellTop: 0,
+			outputOffset: 0,
+			left: 0,
+			requiredPreloads: [],
+			createOnIdle: false
+		});
+	}
+
+	function clearOutput(wv: IWebviewHarness, outputId: string): Promise<void> {
+		return wv.sendMessage({ type: 'clearOutput', cellId: 'cell-1', outputId, cellUri: 'test:cell-1', rendererId: undefined });
+	}
+
+	test('the elements of a cell are removed with its last output and created again for a new one', async () => {
+		const wv = await setupWebview();
+		const container = wv.doc.getElementById('container')!;
+		const getState = () => ({ text: container.textContent, elements: container.childElementCount });
+
+		await renderOutput(wv, 'first');
+		await renderOutput(wv, 'second');
+		await clearOutput(wv, 'first');
+		const afterFirst = getState();
+		await clearOutput(wv, 'second');
+		const afterLast = getState();
+		await renderOutput(wv, 'third');
+
+		assert.deepStrictEqual(
+			{ afterFirst, afterLast, afterNewOutput: getState() },
+			{ afterFirst: { text: 'second', elements: 3 }, afterLast: { text: '', elements: 0 }, afterNewOutput: { text: 'third', elements: 3 } }
+		);
+	});
+
+	test('a decorated cell without outputs is kept until the decoration is removed', async () => {
+		const wv = await setupWebview();
+		const getClassName = () => wv.doc.getElementById('cell-1')?.className;
+
+		await renderOutput(wv, 'first');
+		await wv.sendMessage({ type: 'decorations', cellId: 'cell-1', addedClassNames: ['decorated'], removedClassNames: [] });
+		await clearOutput(wv, 'first');
+		const afterClear = getClassName();
+		await wv.sendMessage({ type: 'decorations', cellId: 'cell-1', addedClassNames: [], removedClassNames: ['decorated'] });
+
+		assert.deepStrictEqual(
+			{ afterClear, afterRemoval: getClassName() },
+			{ afterClear: 'cell_container decorated', afterRemoval: undefined }
 		);
 	});
 });
