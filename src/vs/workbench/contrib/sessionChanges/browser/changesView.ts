@@ -2156,14 +2156,13 @@ export class ChangesViewPane extends ViewPane {
 		if (pane && isDiffEditor(control)) {
 			const openedInput = pane.input;
 			control.updateOptions({ hideUnchangedRegions: { enabled: false } });
-			const listener = pane.group.onDidActiveEditorChange(() => {
+			const listener = this._register(pane.group.onDidActiveEditorChange(() => {
 				if (pane.group.activeEditor === openedInput) {
 					return;
 				}
-				listener.dispose();
+				this._store.delete(listener);
 				control.updateOptions({ hideUnchangedRegions: { enabled: this.configurationService.getValue<boolean>('diffEditor.hideUnchangedRegions.enabled') } });
-			});
-			this._register(listener);
+			}));
 		}
 	}
 

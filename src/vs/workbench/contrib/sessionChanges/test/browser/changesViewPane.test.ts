@@ -5,17 +5,20 @@
 
 import assert from 'assert';
 import { ICompressedTreeElement } from '../../../../../base/browser/ui/tree/compressedObjectTreeModel.js';
-import { Event } from '../../../../../base/common/event.js';
-import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { Emitter, Event } from '../../../../../base/common/event.js';
+import { DisposableStore, IDisposable } from '../../../../../base/common/lifecycle.js';
 import { constObservable } from '../../../../../base/common/observable.js';
 import { basename } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { IDiffEditorOptions } from '../../../../../editor/common/config/editorOptions.js';
+import { EditorType } from '../../../../../editor/common/editorCommon.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { ContextKeyService } from '../../../../../platform/contextkey/browser/contextKeyService.js';
 import { IContextKeyChangeEvent, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServiceCollection } from '../../../../../platform/instantiation/common/serviceCollection.js';
 import { WorkbenchCompressibleObjectTree } from '../../../../../platform/list/browser/listService.js';
+import { MockLabelService } from '../../../../services/label/test/common/mockLabelService.js';
 import { workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { ModifiedFileEntryState } from '../../../chat/common/editing/chatEditingService.js';
 import { IChangesRepository } from '../../../sessions/common/changesRepositories.js';
@@ -121,5 +124,47 @@ suite('ChangesViewPane', () => {
 			noRepositoryNorChanges: ofFolderWithRepositories({}),
 			untitled: ofFolderWithRepositories({ isUntitled: true, showsRepository: true }),
 		}, { emptyRepositoryShown: true, noRepositoryNorChanges: false, untitled: false });
+	});
+
+	test('opening single file diffs in turn keeps only the listener of the active one and restores the option', async () => {
+		const viewStore = store.add(new class extends DisposableStore {
+			readonly entries = new Set<IDisposable>();
+			override add<T extends IDisposable>(item: T): T {
+				this.entries.add(item);
+				return super.add(item);
+			}
+			override delete<T extends IDisposable>(item: T): void {
+				this.entries.delete(item);
+				super.delete(item);
+			}
+		}());
+		const hideUnchangedRegions: (boolean | undefined)[] = [];
+		const control = {
+			getEditorType: () => EditorType.IDiffEditor,
+			updateOptions: (options: IDiffEditorOptions) => { hideUnchangedRegions.push(options.hideUnchangedRegions?.enabled); },
+		};
+		const onDidActiveEditorChange = store.add(new Emitter<void>());
+		const group = { activeEditor: {}, onDidActiveEditorChange: onDidActiveEditorChange.event };
+		const view = Object.create(ChangesViewPane.prototype) as { _openSingleFileDiffEditor(item: IChangesFileItem, sideBySide: boolean, preserveFocus: boolean, pinned: boolean): Promise<void> };
+		Object.assign(view, {
+			_store: viewStore,
+			configurationService: new TestConfigurationService({ 'diffEditor.hideUnchangedRegions.enabled': true }),
+			labelService: new MockLabelService(),
+			editorService: {
+				// Like an editor group, announces the new active editor before it returns the pane
+				openEditor: async () => {
+					group.activeEditor = {};
+					onDidActiveEditorChange.fire();
+					return { input: group.activeEditor, group, getControl: () => control };
+				},
+			},
+		});
+
+		const files = toIChangesFileItem(['a.ts', 'b.ts'].map(name => ({ modifiedUri: URI.file(`/workspace/${name}`), insertions: 1, deletions: 0 })));
+		for (const file of files) {
+			await view._openSingleFileDiffEditor(file, false, true, false);
+		}
+
+		assert.deepStrictEqual({ retained: viewStore.entries.size, hideUnchangedRegions }, { retained: 1, hideUnchangedRegions: [false, true, false] });
 	});
 });
