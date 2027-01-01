@@ -965,6 +965,9 @@ export class SplitView<TLayoutContext = undefined, TView extends IView<TLayoutCo
 	}
 
 	private onSashStart({ sash, start, alt }: ISashEvent): void {
+		// Pressing a second mouse button during a drag starts the drag again
+		this.sashDragState?.disposable.dispose();
+
 		for (const item of this.viewItems) {
 			item.enabled = false;
 		}
