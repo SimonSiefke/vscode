@@ -311,7 +311,7 @@ suite('ViewPaneContainer', () => {
 		]);
 	});
 
-	function createViewPane() {
+	function createViewPane(viewDescriptor: IViewDescriptor | null = null) {
 		const instantiationService = workbenchInstantiationService(undefined, store);
 		const viewContainer: ViewContainer = {
 			id: 'test.viewPaneContainer',
@@ -325,7 +325,7 @@ suite('ViewPaneContainer', () => {
 		instantiationService.stub(IViewDescriptorService, new class extends mock<IViewDescriptorService>() {
 			override getViewContainerByViewId() { return viewContainer; }
 			override getDefaultContainerById() { return viewContainer; }
-			override getViewDescriptorById() { return null; }
+			override getViewDescriptorById() { return viewDescriptor; }
 			override getViewContainerModel() { return model; }
 			override getViewLocationById() { return ViewContainerLocation.Sidebar; }
 			override readonly onDidChangeLocation = Event.None;
@@ -341,6 +341,25 @@ suite('ViewPaneContainer', () => {
 		instantiationService.stub(IViewsService, new TestViewsService(), 'getActiveViewWithId', (id: string) => id === pane.id ? pane : null);
 		return { instantiationService, pane, activityService };
 	}
+
+	test('a view with an image icon adds its icon rule only once as the view is created again', () => {
+		const viewDescriptor = new class extends mock<IViewDescriptor>() {
+			override readonly containerIcon = URI.file('/view.svg');
+		}();
+		const countIconRules = () => [...mainWindow.document.styleSheets]
+			.flatMap(sheet => [...sheet.cssRules])
+			.filter(rule => rule instanceof CSSStyleRule && rule.selectorText.includes('.icon.view-test-view'))
+			.length;
+
+		const ruleCounts: number[] = [];
+		for (let i = 0; i < 2; i++) {
+			const { pane } = createViewPane(viewDescriptor);
+			ruleCounts.push(countIconRules());
+			pane.dispose();
+		}
+
+		assert.deepStrictEqual(ruleCounts, [1, 1]);
+	});
 
 	test('view expansion commands keep the header and only change body visibility on transitions', () => {
 		const { instantiationService, pane } = createViewPane();
