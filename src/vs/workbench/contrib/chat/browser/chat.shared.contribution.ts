@@ -11,6 +11,7 @@ import { getDefaultModelManagedDefaultDescription, getDefaultModelPolicyDescript
 import { CODEX_CONTINUATION_DEFAULT_THRESHOLD } from '../../../services/agentHost/browser/codexContinuation.js';
 import { CODEX_CONTINUATION_SETTING, CODEX_CONTINUATION_THRESHOLD_SETTING } from '../../../services/agentHost/browser/codexContinuationService.js';
 import { Event } from '../../../../base/common/event.js';
+import { equals } from '../../../../base/common/objects.js';
 import { createMarkdownCommandLink } from '../../../../base/common/htmlContent.js';
 import { Disposable, DisposableMap, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -3266,6 +3267,10 @@ class ChatAgentSettingContribution extends Disposable implements IWorkbenchContr
 						},
 					}
 				};
+				// Registering the setting again reconfigures the workbench: not while it stays the same
+				if (lastNode && equals(lastNode, node)) {
+					return;
+				}
 				configurationRegistry.updateConfigurations({ remove: lastNode ? [lastNode] : [], add: [node] });
 				lastNode = node;
 			});

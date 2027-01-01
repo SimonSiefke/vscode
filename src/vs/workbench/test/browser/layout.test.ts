@@ -69,6 +69,8 @@ suite('Workbench layout sash endpoints', () => {
 			compact = false;
 			override isFloatingPanelsEnabled() { return true; }
 			override isModernUICompact() { return this.compact; }
+			// Until the workbench is restored, sash endpoints are placed at the next frame
+			override isRestored() { return true; }
 			override isPanelMaximized() { return false; }
 			override setAuxiliaryBarMaximized() { return false; }
 			override isVisible() { return true; }

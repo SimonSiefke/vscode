@@ -642,15 +642,30 @@ class ConfigurationInspectValue<V> implements IConfigurationValue<V> {
 	get overrideIdentifiers(): string[] | undefined {
 		if (this._overrideIdentifiers === undefined) {
 			// Resolving a language's overrides merges its settings. Most callers only inspect a value.
-			const identifiers = new Set<string>();
+			// The overrides of each identifier, in order of first appearance
+			const overridesByIdentifier = new Map<string, IOverrides[]>();
 			for (const override of this.consolidatedConfiguration.overrides) {
 				for (const identifier of override.identifiers) {
-					if (this.consolidatedConfiguration.getOverrideValue(this.key, identifier) !== undefined) {
-						identifiers.add(identifier);
+					const overridesOfIdentifier = overridesByIdentifier.get(identifier);
+					if (overridesOfIdentifier) {
+						overridesOfIdentifier.push(override);
+					} else {
+						overridesByIdentifier.set(identifier, [override]);
 					}
 				}
 			}
-			this._overrideIdentifiers = identifiers.size ? [...identifiers] : null;
+			const identifiers: string[] = [];
+			for (const [identifier, overridesOfIdentifier] of overridesByIdentifier) {
+				// The override value of an identifier with one override is that override's value: look it up
+				// without cloning and merging the contents of the identifier, as getOverrideValue does
+				const hasOverrideValue = this.key && overridesOfIdentifier.length === 1
+					? !!overridesOfIdentifier[0].contents && getConfigurationValue(overridesOfIdentifier[0].contents, this.key) !== undefined
+					: this.consolidatedConfiguration.getOverrideValue(this.key, identifier) !== undefined;
+				if (hasOverrideValue) {
+					identifiers.push(identifier);
+				}
+			}
+			this._overrideIdentifiers = identifiers.length ? identifiers : null;
 		}
 		return this._overrideIdentifiers ?? undefined;
 	}
@@ -977,9 +992,11 @@ export class Configuration {
 			for (const overrideIdentifier of overrideIdentifiersFromKey(key)) {
 				const fromKeys = this._defaultConfiguration.getKeysForOverrideIdentifier(overrideIdentifier);
 				const toKeys = defaults.getKeysForOverrideIdentifier(overrideIdentifier);
+				const fromKeySet = new Set(fromKeys);
+				const toKeySet = new Set(toKeys);
 				const keys = [
-					...toKeys.filter(key => fromKeys.indexOf(key) === -1),
-					...fromKeys.filter(key => toKeys.indexOf(key) === -1),
+					...toKeys.filter(key => !fromKeySet.has(key)),
+					...fromKeys.filter(key => !toKeySet.has(key)),
 					...fromKeys.filter(key => !objects.equals(this._defaultConfiguration.override(overrideIdentifier).getValue(key), defaults.override(overrideIdentifier).getValue(key)))
 				];
 				overrides.push([overrideIdentifier, keys]);
@@ -1439,17 +1456,20 @@ function compare(from: ConfigurationModel | undefined, to: ConfigurationModel | 
 }
 
 function compareConfigurationContents(to: { keys: string[]; contents: IStringDictionary<unknown> } | undefined, from: { keys: string[]; contents: IStringDictionary<unknown> } | undefined) {
+	// Configurations have thousands of keys: look them up in sets instead of scanning arrays.
+	const toKeys = to && from ? new Set(to.keys) : undefined;
+	const fromKeys = to && from ? new Set(from.keys) : undefined;
 	const added = to
-		? from ? to.keys.filter(key => from.keys.indexOf(key) === -1) : [...to.keys]
+		? fromKeys ? to.keys.filter(key => !fromKeys.has(key)) : [...to.keys]
 		: [];
 	const removed = from
-		? to ? from.keys.filter(key => to.keys.indexOf(key) === -1) : [...from.keys]
+		? toKeys ? from.keys.filter(key => !toKeys.has(key)) : [...from.keys]
 		: [];
 	const updated: string[] = [];
 
 	if (to && from) {
 		for (const key of from.keys) {
-			if (to.keys.indexOf(key) !== -1) {
+			if (toKeys!.has(key)) {
 				const value1 = getConfigurationValue(from.contents, key);
 				const value2 = getConfigurationValue(to.contents, key);
 				if (!objects.equals(value1, value2)) {

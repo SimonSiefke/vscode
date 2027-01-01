@@ -97,10 +97,11 @@ suite('DynamicEditorConfigurations', () => {
 		defaultMode = false;
 		notifyModeChanged();
 
+		// Changes that leave the defaults as they were register nothing again
 		assert.deepStrictEqual(defaults, [
 			'vscode.markdown.editor', DEFAULT_EDITOR_ASSOCIATION.id, 'vscode.markdown.editor', DEFAULT_EDITOR_ASSOCIATION.id,
-			'vscode.markdown.editor', 'vscode.markdown.editor', 'vscode.markdown.preview.editor',
-			'vscode.markdown.preview.editor', DEFAULT_EDITOR_ASSOCIATION.id, 'vscode.markdown.editor',
+			'vscode.markdown.editor', 'vscode.markdown.preview.editor',
+			DEFAULT_EDITOR_ASSOCIATION.id, 'vscode.markdown.editor',
 			'vscode.markdown.preview.editor', DEFAULT_EDITOR_ASSOCIATION.id, 'vscode.markdown.editor', DEFAULT_EDITOR_ASSOCIATION.id,
 			'vscode.markdown.preview.editor'
 		].map(editor => [editor, editor]));

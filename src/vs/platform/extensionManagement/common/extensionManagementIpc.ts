@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { CancellationToken } from '../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../base/common/event.js';
 import { cloneAndChange } from '../../../base/common/objects.js';
 import { URI, UriComponents } from '../../../base/common/uri.js';
@@ -206,12 +207,40 @@ export class ExtensionManagementChannelClient extends CommontExtensionManagement
 	protected readonly _onDidUpdateExtensionMetadata = this._register(new Emitter<DidUpdateExtensionMetadata>());
 	get onDidUpdateExtensionMetadata() { return this._onDidUpdateExtensionMetadata.event; }
 
+	private readonly channel: IChannel;
+
+	/**
+	 * The calls of `getInstalled` in flight, by their arguments: calls with the same arguments share them
+	 * while no other call and no event of this service tells that the installed extensions may change.
+	 */
+	private readonly getInstalledRequests = new Map<string, Promise<ILocalExtension[]>>();
+
 	constructor(
-		private readonly channel: IChannel,
+		channel: IChannel,
 		productService: IProductService,
 		allowedExtensionsService: IAllowedExtensionsService,
 	) {
 		super(productService, allowedExtensionsService);
+		this.channel = {
+			call: <T>(command: string, arg?: unknown, cancellationToken?: CancellationToken): Promise<T> => {
+				if (command === 'getInstalled') {
+					return channel.call<T>(command, arg, cancellationToken);
+				}
+				// Any other call may change the installed extensions, until it is done
+				this.getInstalledRequests.clear();
+				const result = channel.call<T>(command, arg, cancellationToken);
+				const clear = () => this.getInstalledRequests.clear();
+				result.then(clear, clear);
+				return result;
+			},
+			listen: <T>(event: string, arg?: unknown): Event<T> => {
+				const onEvent = channel.listen<T>(event, arg);
+				return (listener, thisArgs, disposables) => onEvent(e => {
+					this.getInstalledRequests.clear();
+					listener.call(thisArgs, e);
+				}, undefined, disposables);
+			}
+		};
 		this._register(this.channel.listen<InstallExtensionEvent>('onInstallExtension')(e => this.onInstallExtensionEvent({ ...e, source: this.isUriComponents(e.source) ? URI.revive(e.source) : e.source, profileLocation: URI.revive(e.profileLocation) })));
 		this._register(this.channel.listen<readonly InstallExtensionResult[]>('onDidInstallExtensions')(results => this.onDidInstallExtensionsEvent(results.map(e => ({ ...e, local: e.local ? transformIncomingExtension(e.local, null) : e.local, source: this.isUriComponents(e.source) ? URI.revive(e.source) : e.source, profileLocation: URI.revive(e.profileLocation) })))));
 		this._register(this.channel.listen<UninstallExtensionEvent>('onUninstallExtension')(e => this.onUninstallExtensionEvent({ ...e, profileLocation: URI.revive(e.profileLocation) })));
@@ -302,8 +331,22 @@ export class ExtensionManagementChannelClient extends CommontExtensionManagement
 	}
 
 	getInstalled(type: ExtensionType | null = null, extensionsProfileResource?: URI, productVersion?: IProductVersion): Promise<ILocalExtension[]> {
-		return Promise.resolve(this.channel.call<ILocalExtension[]>('getInstalled', [type, extensionsProfileResource, productVersion, language]))
-			.then(extensions => extensions.map(extension => transformIncomingExtension(extension, null)));
+		// Several parts of the workbench ask for the installed extensions as it starts: share the
+		// calls in flight instead of scanning and transferring the extensions for each
+		const args = [type, extensionsProfileResource, productVersion, language];
+		const key = JSON.stringify(args);
+		let request = this.getInstalledRequests.get(key);
+		if (!request) {
+			const newRequest = request = Promise.resolve(this.channel.call<ILocalExtension[]>('getInstalled', args));
+			this.getInstalledRequests.set(key, newRequest);
+			const remove = () => {
+				if (this.getInstalledRequests.get(key) === newRequest) {
+					this.getInstalledRequests.delete(key);
+				}
+			};
+			newRequest.then(remove, remove);
+		}
+		return request.then(extensions => extensions.map(extension => transformIncomingExtension(extension, null)));
 	}
 
 	updateMetadata(local: ILocalExtension, metadata: Partial<Metadata>, extensionsProfileResource?: URI): Promise<ILocalExtension> {

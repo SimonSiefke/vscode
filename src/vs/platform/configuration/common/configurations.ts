@@ -50,7 +50,19 @@ export class DefaultConfiguration extends Disposable {
 	}
 
 	protected onDidUpdateConfiguration(properties: string[], defaultsOverrides?: boolean): void {
-		this.updateConfigurationModel(properties, this.getConfigurationProperties());
+		// Look up only the updated properties instead of copying the schemas of all registered settings.
+		const registry = Registry.as<IConfigurationRegistry>(Extensions.Configuration);
+		const configurationProperties = registry.getConfigurationProperties();
+		const excludedConfigurationProperties = registry.getExcludedConfigurationProperties();
+		const updatedProperties: IStringDictionary<IRegisteredConfigurationPropertySchema> = {};
+		for (const key of properties) {
+			const excluded = excludedConfigurationProperties[key];
+			const property = excluded?.experiment ? excluded : configurationProperties[key];
+			if (property) {
+				updatedProperties[key] = property;
+			}
+		}
+		this.updateConfigurationModel(properties, updatedProperties);
 		this._onDidChangeConfiguration.fire({ defaults: this.configurationModel, properties });
 	}
 

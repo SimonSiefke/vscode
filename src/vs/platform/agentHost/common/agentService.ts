@@ -438,6 +438,8 @@ export const AgentHostCodexAgentBinaryArgsEnvVar = 'VSCODE_AGENT_HOST_CODEX_APP_
 // apply because the user's external sink (when configured) is then fed by an
 // outbound forwarder rather than by the SDK directly.
 
+/** The section of the OTel settings below, as read by {@link readAgentHostOTelPolicySettings}. */
+export const AgentHostOTelSettingsSection = 'chat.agentHost.otel';
 /** Master toggle for agent-host OTel. Explicit opt-in; other settings imply this when set. */
 export const AgentHostOTelEnabledSettingId = 'chat.agentHost.otel.enabled';
 /** Exporter type for the SDK's OTel pipeline. One of: `otlp-http`, `otlp-grpc`, `console`, `file`. */

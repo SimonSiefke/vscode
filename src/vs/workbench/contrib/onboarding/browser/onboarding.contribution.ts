@@ -3,7 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable } from '../../../../base/common/lifecycle.js';
+import { runWhenWindowIdle } from '../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../base/browser/window.js';
+import { Disposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { equals } from '../../../../base/common/objects.js';
 import { IStringDictionary } from '../../../../base/common/collections.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { Categories } from '../../../../platform/action/common/actionCommonCategories.js';
@@ -114,6 +117,9 @@ configurationRegistry.registerConfiguration(developerModeConfigurationNode);
  */
 function refreshDeveloperModeConfiguration(): void {
 	const next = buildDeveloperModeConfigurationNode();
+	if (equals(next, developerModeConfigurationNode)) {
+		return;
+	}
 	configurationRegistry.updateConfigurations({ add: [next], remove: [developerModeConfigurationNode] });
 	developerModeConfigurationNode = next;
 }
@@ -136,10 +142,21 @@ class OnboardingContribution extends Disposable implements IWorkbenchContributio
 		// registered so far (and any registered later, e.g. session tours), but not
 		// as their owners unregister them while the window closes: updating the
 		// setting then reconfigures the workbench for nothing.
-		refreshDeveloperModeConfiguration();
+		// Each update of the setting reconfigures the workbench, and scenarios register one by one as
+		// it starts: update it once for those registered until the window is idle
+		const scheduledRefresh = this._register(new MutableDisposable());
+		const scheduleRefresh = () => {
+			scheduledRefresh.value ??= runWhenWindowIdle(mainWindow, () => {
+				scheduledRefresh.clear();
+				if (!lifecycleService.willShutdown) {
+					refreshDeveloperModeConfiguration();
+				}
+			});
+		};
+		scheduleRefresh();
 		this._register(onboardingScenarioRegistry.onDidChange(() => {
 			if (!lifecycleService.willShutdown) {
-				refreshDeveloperModeConfiguration();
+				scheduleRefresh();
 			}
 		}));
 		const spotlight = this._register(instantiationService.createInstance(SpotlightPresentation));

@@ -7,7 +7,7 @@ import { IAction } from '../../../../base/common/actions.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { getActionBarActions, PrimaryAndSecondaryActions } from '../../../../platform/actions/browser/menuEntryActionViewItem.js';
-import { MenuId, IMenuActionOptions, IMenuService, IMenu } from '../../../../platform/actions/common/actions.js';
+import { MenuId, IMenuActionOptions, IMenuService, IMenu, equalsMenuActions } from '../../../../platform/actions/common/actions.js';
 import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { IViewDescriptorService, ViewContainer, ViewContainerLocationToString } from '../../../common/views.js';
 
@@ -33,7 +33,17 @@ export class ViewMenuActions extends Disposable {
 		super();
 		this.menu = this._register(menuService.createMenu(menuId, contextKeyService, { emitEventsForSubmenuChanges: true }));
 		this._register(this.menu.onDidChange(() => {
+			const previous = this.actions;
 			this.actions = undefined;
+			// Menus change whenever a context key of their `when` clauses changes: do not have the
+			// view rebuild its title actions while they stay the same
+			if (previous) {
+				const actions = this.getActions();
+				if (equalsMenuActions(previous.primary, actions.primary) && equalsMenuActions(previous.secondary, actions.secondary)) {
+					this.actions = previous;
+					return;
+				}
+			}
 			this._onDidChange.fire();
 		}));
 	}

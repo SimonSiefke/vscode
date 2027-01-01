@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IAction, SubmenuAction } from '../../../base/common/actions.js';
+import { IAction, Separator, SubmenuAction } from '../../../base/common/actions.js';
 import { Event, MicrotaskEmitter } from '../../../base/common/event.js';
 import { DisposableStore, dispose, IDisposable, markAsSingleton, toDisposable } from '../../../base/common/lifecycle.js';
 import { LinkedList } from '../../../base/common/linkedList.js';
@@ -738,6 +738,24 @@ export class MenuItemAction implements IAction {
 
 	}
 
+	/**
+	 * Whether the other action is made from the same command and options and shows and runs the same.
+	 */
+	equals(other: MenuItemAction): boolean {
+		return this.item === other.item
+			&& equalsShallow(this._options, other._options)
+			&& this.id === other.id
+			&& this.label === other.label
+			&& this.tooltip === other.tooltip
+			&& this.class === other.class
+			&& this.enabled === other.enabled
+			&& this.checked === other.checked
+			&& this.groupTitle === other.groupTitle
+			&& !this.menuKeybinding === !other.menuKeybinding
+			&& equalsMenuItemHide(this.hideActions, other.hideActions)
+			&& (this.alt && other.alt ? this.alt.equals(other.alt) : this.alt === other.alt);
+	}
+
 	run(...args: unknown[]): Promise<void> {
 		let runArgs: unknown[] = [];
 
@@ -761,6 +779,58 @@ export class MenuItemAction implements IAction {
  */
 export function getMenuActionGroupTitle(action: IAction): string | undefined {
 	return action instanceof MenuItemAction || action instanceof SubmenuItemAction ? action.groupTitle : undefined;
+}
+
+function equalsShallow<T extends object>(a: T | undefined, b: T | undefined): boolean {
+	if (a === b) {
+		return true;
+	}
+	if (!a || !b) {
+		return false;
+	}
+	const keys = Object.keys(a) as (keyof T)[];
+	return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key]);
+}
+
+function equalsMenuItemHide(a: IMenuItemHide | undefined, b: IMenuItemHide | undefined): boolean {
+	return a && b ? a.isHidden === b.isHidden && a.isModifiedFromDefault === b.isModifiedFromDefault : a === b;
+}
+
+/**
+ * Whether two lists of menu actions, such as two results of {@link IMenu.getActions} put into a toolbar,
+ * show and run the same actions. Menus report a change whenever a context key of their `when` clauses
+ * changes, which most often leaves their actions as they were.
+ */
+export function equalsMenuActions(a: readonly IAction[], b: readonly IAction[]): boolean {
+	if (a.length !== b.length) {
+		return false;
+	}
+	for (let i = 0; i < a.length; i++) {
+		const actionA = a[i];
+		const actionB = b[i];
+		if (actionA === actionB) {
+			continue;
+		}
+		if (actionA instanceof MenuItemAction && actionB instanceof MenuItemAction) {
+			if (!actionA.equals(actionB)) {
+				return false;
+			}
+		} else if (actionA instanceof SubmenuItemAction && actionB instanceof SubmenuItemAction) {
+			if (actionA.item !== actionB.item
+				|| actionA.label !== actionB.label
+				|| actionA.class !== actionB.class
+				|| actionA.enabled !== actionB.enabled
+				|| actionA.checked !== actionB.checked
+				|| actionA.groupTitle !== actionB.groupTitle
+				|| !equalsMenuItemHide(actionA.hideActions, actionB.hideActions)
+				|| !equalsMenuActions(actionA.actions, actionB.actions)) {
+				return false;
+			}
+		} else if (!(actionA instanceof Separator && actionB instanceof Separator && actionA.label === actionB.label)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 //#region --- IAction2

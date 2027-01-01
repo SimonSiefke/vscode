@@ -9,7 +9,7 @@ import { Event, setGlobalLeakWarningThreshold } from '../../../../base/common/ev
 import { Separator } from '../../../../base/common/actions.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
-import { getMenuActionGroupTitle, IMenuItem, isIMenuItem, MenuId, MenuItemAction, MenuRegistry, SubmenuItemAction } from '../../common/actions.js';
+import { equalsMenuActions, getMenuActionGroupTitle, IMenuItem, isIMenuItem, MenuId, MenuItemAction, MenuRegistry, SubmenuItemAction } from '../../common/actions.js';
 import { getEnabledMenuItems, MenuService } from '../../common/menuService.js';
 import { NullCommandService } from '../../../commands/test/common/nullCommandService.js';
 import { ContextKeyExpr, ContextKeyExpression } from '../../../contextkey/common/contextkey.js';
@@ -750,6 +750,40 @@ suite('MenuService', function () {
 		assert.strictEqual(four.id, 'a');
 	});
 
+
+	test('equalsMenuActions tells whether the actions of a menu stay the same as context keys change', function () {
+		const contextKeyService = new TestContextKeyService();
+		disposables.add(MenuRegistry.appendMenuItem(testMenuId, { command: { id: 'a', title: 'A', precondition: ContextKeyExpr.has('enabled'), toggled: ContextKeyExpr.has('checked') }, group: 'navigation' }));
+		disposables.add(MenuRegistry.appendMenuItem(testMenuId, { command: { id: 'b', title: 'B' }, when: ContextKeyExpr.has('showB'), group: 'navigation' }));
+		disposables.add(MenuRegistry.appendMenuItem(testMenuId, { command: { id: 'c', title: 'C' }, group: 'other' }));
+		const menu = disposables.add(menuService.createMenu(testMenuId, contextKeyService));
+		const options = { shouldForwardArgs: true };
+		const actions = () => menu.getActions(options).flatMap(([, actions], index) => index > 0 ? [new Separator(), ...actions] : actions);
+
+		const initial = actions();
+		assert.ok(equalsMenuActions(initial, actions()));
+
+		contextKeyService.createKey('unrelated', true);
+		assert.ok(equalsMenuActions(initial, actions()));
+
+		const enabled = contextKeyService.createKey<boolean>('enabled', undefined);
+		enabled.set(true);
+		assert.ok(!equalsMenuActions(initial, actions()), 'enablement');
+		enabled.reset();
+
+		const checked = contextKeyService.createKey<boolean>('checked', undefined);
+		checked.set(true);
+		assert.ok(!equalsMenuActions(initial, actions()), 'toggled state');
+		checked.reset();
+
+		const showB = contextKeyService.createKey<boolean>('showB', undefined);
+		showB.set(true);
+		assert.ok(!equalsMenuActions(initial, actions()), 'a shown action');
+		showB.reset();
+
+		assert.ok(equalsMenuActions(initial, actions()));
+		assert.ok(!equalsMenuActions(initial, menu.getActions({ shouldForwardArgs: true, arg: 'arg' }).flatMap(([, actions], index) => index > 0 ? [new Separator(), ...actions] : actions)), 'other arguments');
+	});
 
 	test('in group sorting, special: navigation', function () {
 

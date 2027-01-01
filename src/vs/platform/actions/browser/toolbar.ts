@@ -7,7 +7,7 @@ import { addDisposableListener, getWindow } from '../../../base/browser/dom.js';
 import { StandardMouseEvent } from '../../../base/browser/mouseEvent.js';
 import { IToolBarOptions, ToggleMenuAction, ToolBar } from '../../../base/browser/ui/toolbar/toolbar.js';
 import { IAction, Separator, SubmenuAction, toAction, WorkbenchActionExecutedClassification, WorkbenchActionExecutedEvent } from '../../../base/common/actions.js';
-import { coalesceInPlace } from '../../../base/common/arrays.js';
+import { coalesceInPlace, equals } from '../../../base/common/arrays.js';
 import { intersection } from '../../../base/common/collections.js';
 import { BugIndicatingError } from '../../../base/common/errors.js';
 import { Emitter } from '../../../base/common/event.js';
@@ -15,7 +15,7 @@ import { Iterable } from '../../../base/common/iterator.js';
 import { DisposableStore } from '../../../base/common/lifecycle.js';
 import { localize } from '../../../nls.js';
 import { createActionViewItem, getActionBarActions } from './menuEntryActionViewItem.js';
-import { IMenu, IMenuActionOptions, IMenuService, MenuId, MenuItemAction, SubmenuItemAction } from '../common/actions.js';
+import { equalsMenuActions, IMenu, IMenuActionOptions, IMenuService, MenuId, MenuItemAction, SubmenuItemAction } from '../common/actions.js';
 import { createConfigureKeybindingAction } from '../common/menuService.js';
 import { ICommandService } from '../../commands/common/commands.js';
 import { IContextKeyService } from '../../contextkey/common/contextkey.js';
@@ -421,7 +421,9 @@ export class MenuWorkbenchToolBar extends WorkbenchToolBar {
 
 		this._store.add(this._menu.onDidChange(() => {
 			this._menuItemsChanged = true;
-			this._updateToolbar();
+			// Menus change whenever a context key of their `when` clauses changes: keep the
+			// rendered items while the actions stay the same
+			this._updateToolbar(true);
 		}));
 
 		this._store.add(actionViewService.onDidChange(e => {
@@ -432,10 +434,13 @@ export class MenuWorkbenchToolBar extends WorkbenchToolBar {
 		this._updateToolbar();
 	}
 
-	private _updateToolbar(): void {
+	private _updateToolbar(onlyIfChanged = false): void {
 		// The separator class names below need the new items, so wait for open dropdowns as a whole
 		this.updateWhenDropdownsClosed(() => {
-			this._doUpdateToolbar();
+			if (!this._doUpdateToolbar(onlyIfChanged)) {
+				this._menuItemsChanged = false;
+				return;
+			}
 			// Notify once the new items are rendered, also when a later update replaced the deferred one
 			if (this._menuItemsChanged) {
 				this._menuItemsChanged = false;
@@ -444,7 +449,11 @@ export class MenuWorkbenchToolBar extends WorkbenchToolBar {
 		});
 	}
 
-	private _doUpdateToolbar(): void {
+	/** The actions the toolbar shows, as {@link _doUpdateToolbar} set them. */
+	private _actions: { readonly primary: IAction[]; readonly secondary: IAction[]; readonly resetMenus: MenuId[] | undefined } | undefined;
+
+	/** Sets the menu's actions into the toolbar, and returns whether it did. */
+	private _doUpdateToolbar(onlyIfChanged: boolean): boolean {
 		const inlinedMenuIds: MenuId[] = [];
 		const shouldInlineSubmenu = this._toolbarOptions?.shouldInlineSubmenu;
 		const { primary, secondary } = getActionBarActions(
@@ -459,9 +468,15 @@ export class MenuWorkbenchToolBar extends WorkbenchToolBar {
 			}),
 			this._toolbarOptions?.useSeparatorsInPrimaryActions
 		);
-		this._container.classList.toggle('has-no-actions', primary.length === 0 && secondary.length === 0);
 		// Inlined items store their hidden state under their submenu, so Reset Menu resets those submenus too
-		super.setActions(primary, secondary, this._resetMenu && inlinedMenuIds.length ? [this._resetMenu, ...inlinedMenuIds] : undefined);
+		const resetMenus = this._resetMenu && inlinedMenuIds.length ? [this._resetMenu, ...inlinedMenuIds] : undefined;
+		const previous = this._actions;
+		if (onlyIfChanged && previous && equalsMenuActions(previous.primary, primary) && equalsMenuActions(previous.secondary, secondary) && equals(previous.resetMenus, resetMenus)) {
+			return false;
+		}
+		this._actions = { primary, secondary, resetMenus };
+		this._container.classList.toggle('has-no-actions', primary.length === 0 && secondary.length === 0);
+		super.setActions(primary, secondary, resetMenus);
 		if (this._getSeparatorClassName) {
 			const length = this.getItemsLength();
 			for (let i = 0; i < length - 1; i++) {
@@ -474,6 +489,7 @@ export class MenuWorkbenchToolBar extends WorkbenchToolBar {
 				}
 			}
 		}
+		return true;
 	}
 
 	/**
