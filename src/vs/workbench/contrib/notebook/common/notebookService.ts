@@ -7,10 +7,9 @@ import { createDecorator } from '../../../../platform/instantiation/common/insta
 import { URI } from '../../../../base/common/uri.js';
 import { NotebookProviderInfo } from './notebookProvider.js';
 import { Event } from '../../../../base/common/event.js';
-import { INotebookRendererInfo, NotebookData, TransientOptions, IOrderedMimeType, IOutputDto, INotebookContributionData, NotebookExtensionDescription, INotebookStaticPreloadInfo } from './notebookCommon.js';
+import { ICellDto2, INotebookRendererInfo, NotebookData, TransientOptions, IOrderedMimeType, IOutputDto, INotebookContributionData, NotebookExtensionDescription, INotebookStaticPreloadInfo } from './notebookCommon.js';
 import { NotebookTextModel } from './model/notebookTextModel.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
-import { NotebookCellTextModel } from './model/notebookCellTextModel.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { VSBuffer, VSBufferReadableStream } from '../../../../base/common/buffer.js';
 import { ConfigurationTarget } from '../../../../platform/configuration/common/configuration.js';
@@ -94,7 +93,7 @@ export interface INotebookService {
 	hasSupportedNotebooks(resource: URI): boolean;
 	getNotebookProviderResourceRoots(): URI[];
 
-	setToCopy(items: NotebookCellTextModel[], isCopy: boolean): void;
-	getToCopy(): { items: NotebookCellTextModel[]; isCopy: boolean } | undefined;
+	setToCopy(items: ICellDto2[], isCopy: boolean): void;
+	getToCopy(): { items: ICellDto2[]; isCopy: boolean } | undefined;
 	clearEditorCache(): void;
 }

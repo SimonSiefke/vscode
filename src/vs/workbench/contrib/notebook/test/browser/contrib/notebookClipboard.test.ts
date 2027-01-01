@@ -5,15 +5,15 @@
 
 import assert from 'assert';
 import { mock } from '../../../../../../base/test/common/mock.js';
-import { NotebookClipboardContribution, runCopyCells, runCutCells } from '../../../browser/contrib/clipboard/notebookClipboard.js';
-import { CellKind, NOTEBOOK_EDITOR_ID, SelectionStateType } from '../../../common/notebookCommon.js';
+import { NotebookClipboardContribution, runCopyCells, runCutCells, runPasteCells } from '../../../browser/contrib/clipboard/notebookClipboard.js';
+import { CellKind, ICellDto2, NOTEBOOK_EDITOR_ID, SelectionStateType } from '../../../common/notebookCommon.js';
 import { withTestNotebook } from '../testNotebookEditor.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { IActiveNotebookEditor, INotebookEditor } from '../../../browser/notebookBrowser.js';
 import { IVisibleEditorPane } from '../../../../../common/editor.js';
 import { INotebookService } from '../../../common/notebookService.js';
 import { FoldingModel, updateFoldingStateAtIndex } from '../../../browser/viewModel/foldingModel.js';
-import { NotebookCellTextModel } from '../../../common/model/notebookCellTextModel.js';
+import { cloneNotebookCellTextModel } from '../../../common/model/notebookCellTextModel.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 
 suite('Notebook Clipboard', () => {
@@ -110,9 +110,9 @@ suite('Notebook Clipboard', () => {
 				editor.setHiddenAreas(viewModel.getHiddenRanges());
 				viewModel.updateSelectionsState({ kind: SelectionStateType.Index, focus: { start: 0, end: 1 }, selections: [{ start: 0, end: 1 }] }, 'model');
 
-				let _cells: NotebookCellTextModel[] = [];
+				let _cells: ICellDto2[] = [];
 				accessor.stub(INotebookService, new class extends mock<INotebookService>() {
-					override setToCopy(cells: NotebookCellTextModel[]) { _cells = cells; }
+					override setToCopy(cells: ICellDto2[]) { _cells = cells; }
 					override getToCopy() { return { items: _cells, isCopy: true }; }
 				});
 
@@ -157,7 +157,7 @@ suite('Notebook Clipboard', () => {
 					override getToCopy() {
 						return {
 							items: [
-								viewModel.cellAt(0)!.model
+								cloneNotebookCellTextModel(viewModel.cellAt(0)!.model)
 							],
 							isCopy: true
 						};
@@ -186,9 +186,9 @@ suite('Notebook Clipboard', () => {
 				['paragraph 2', 'markdown', CellKind.Markup, [], {}],
 			],
 			async (editor, viewModel, _ds, accessor) => {
-				let _toCopy: NotebookCellTextModel[] = [];
+				let _toCopy: ICellDto2[] = [];
 				accessor.stub(INotebookService, new class extends mock<INotebookService>() {
-					override setToCopy(toCopy: NotebookCellTextModel[]) { _toCopy = toCopy; }
+					override setToCopy(toCopy: ICellDto2[]) { _toCopy = toCopy; }
 					override getToCopy() {
 						return {
 							items: _toCopy,
@@ -199,12 +199,29 @@ suite('Notebook Clipboard', () => {
 
 				viewModel.updateSelectionsState({ kind: SelectionStateType.Index, focus: { start: 0, end: 1 }, selections: [{ start: 0, end: 2 }] }, 'model');
 				assert.ok(runCopyCells(accessor, editor, viewModel.cellAt(0)));
-				assert.deepStrictEqual(_toCopy, [viewModel.cellAt(0)!.model, viewModel.cellAt(1)!.model]);
+				assert.deepStrictEqual(_toCopy.map(cell => cell.source), ['# header 1', 'paragraph 1']);
 
 				assert.ok(runCopyCells(accessor, editor, viewModel.cellAt(2)));
 				assert.deepStrictEqual(_toCopy.length, 1);
-				assert.deepStrictEqual(_toCopy, [viewModel.cellAt(2)!.model]);
+				assert.deepStrictEqual(_toCopy.map(cell => cell.source), ['paragraph 2']);
 			});
+	});
+
+	test('a copied cell keeps its text when the notebook is loaded again before pasting', async () => {
+		await withTestNotebook([['var a = 1;', 'javascript', CellKind.Code, [{ outputId: 'output', outputs: [] }], {}]], async (editor, viewModel, _ds, accessor) => {
+			let items: ICellDto2[] = [];
+			accessor.stub(INotebookService, new class extends mock<INotebookService>() {
+				override setToCopy(toCopy: ICellDto2[]) { items = toCopy; }
+			});
+			assert.ok(runCopyCells(accessor, editor, viewModel.cellAt(0)));
+			const model = editor.textModel;
+			model.reset([{ source: 'var a = 2;', language: 'javascript', cellKind: CellKind.Code, mime: undefined, outputs: [] }], {}, model.transientOptions);
+			assert.ok(runPasteCells(editor, viewModel.cellAt(0), { items, isCopy: true }));
+			assert.ok(runPasteCells(editor, viewModel.cellAt(0), { items, isCopy: true }));
+			assert.deepStrictEqual(model.cells.map(cell => cell.getValue()), ['var a = 2;', 'var a = 1;', 'var a = 1;']);
+			// every pasted cell has its own outputs
+			assert.strictEqual(new Set(model.cells.flatMap(cell => cell.outputs.map(output => output.outputId))).size, 2);
+		});
 	});
 
 	test('cut cell from ui still works if the target cell is not part of a selection', async () => {

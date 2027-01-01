@@ -206,6 +206,8 @@ export class NotebookTextModel extends Disposable implements INotebookTextModel 
 	private _cellhandlePool: number = 0;
 	private readonly _cellListeners: Map<number, IDisposable> = new Map();
 	private _cells: NotebookCellTextModel[] = [];
+	/** Cells that undo or redo can use again */
+	private readonly _undoableCells = new Set<NotebookCellTextModel>();
 	private _defaultCollapseConfig: NotebookCellDefaultCollapseConfig | undefined;
 
 	metadata: NotebookDocumentMetadata = {};
@@ -467,6 +469,7 @@ export class NotebookTextModel extends Disposable implements INotebookTextModel 
 		const executingCellHandles = executions.filter(exe => exe.state === NotebookCellExecutionState.Executing).map(exe => exe.cellHandle);
 		this.traceLifecycle(`reset cells=${this.cells.length}->${cells.length} executing=[${executingCellHandles}]`);
 		const edits = NotebookTextModel.computeEdits(this, cells, executingCellHandles);
+		const oldCells = this._cells;
 
 		this.applyEdits(
 			[
@@ -478,6 +481,13 @@ export class NotebookTextModel extends Disposable implements INotebookTextModel 
 			undefined,
 			false
 		);
+
+		const newCells = new Set(this._cells);
+		for (const cell of oldCells) {
+			if (!newCells.has(cell) && !this._undoableCells.has(cell)) {
+				this._store.delete(cell);
+			}
+		}
 	}
 
 	createSnapshot(options: INotebookSnapshotOptions): NotebookData {
@@ -929,6 +939,11 @@ export class NotebookTextModel extends Disposable implements INotebookTextModel 
 		});
 
 		if (computeUndoRedo) {
+			for (const [, deletedCells, insertedCells] of undoDiff) {
+				for (const cell of [...deletedCells, ...insertedCells]) {
+					this._undoableCells.add(cell);
+				}
+			}
 			this._operationManager.pushEditOperation(new SpliceCellsEdit(this.uri, undoDiff, {
 				insertCell: (index, cell, endSelections) => { this._insertNewCell(index, [cell], true, endSelections); },
 				deleteCell: (index, endSelections) => { this._removeCell(index, 1, true, endSelections); },
@@ -1190,6 +1205,7 @@ export class NotebookTextModel extends Disposable implements INotebookTextModel 
 
 		if (computeUndoRedo) {
 			const that = this;
+			this._undoableCells.add(cell);
 			this._operationManager.pushEditOperation(new class implements IResourceUndoRedoElement {
 				readonly type: UndoRedoElementType.Resource = UndoRedoElementType.Resource;
 				get resource() {

@@ -126,6 +126,13 @@ export class CellStatusBarLanguageDetectionProvider extends Disposable implement
 
 		let cached = this.cache.get(cellUri);
 		if (cached?.cell !== cell) {
+			// forget cells that were replaced, e.g. after the file was loaded again
+			const cells = new Set(doc.cells);
+			for (const [oldUri, entry] of this.cache) {
+				if (entry.notebook === doc && !cells.has(entry.cell)) {
+					this.cache.delete(oldUri);
+				}
+			}
 			// a different cell instance (e.g. after reopening the notebook) must not reuse a previous guess
 			cached = {
 				notebook: doc,

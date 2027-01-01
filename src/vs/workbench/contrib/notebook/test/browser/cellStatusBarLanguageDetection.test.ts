@@ -98,6 +98,15 @@ suite('Notebook cell language detection lifetime', () => {
 		assert.deepStrictEqual([first.cells[0].uri.toString() === second.cells[0].uri.toString(), sizeBeforeReplacement, cacheSize(), detected?.items.length, replaced?.items.length, detections], [true, 1, 1, 1, 0, 1]);
 	});
 
+	test('loading a notebook again evicts its replaced cells', async () => {
+		const model = openNotebook();
+		await provider.provideCellStatusBarItems(model.uri, 0, CancellationToken.None);
+		model.reset([{ source: 'changed', language: 'plaintext', mime: undefined, cellKind: CellKind.Code, outputs: [] }], {}, model.transientOptions);
+		model.cells[0].textModel = disposables.add(createTextModel('changed', 'plaintext', undefined, model.cells[0].uri));
+		await provider.provideCellStatusBarItems(model.uri, 0, CancellationToken.None);
+		assert.strictEqual(cacheSize(), 1);
+	});
+
 	test('closing a notebook evicts its cached cells', async () => {
 		const first = openNotebook();
 		first.cells[0].textModel!.setValue('print(42)');
