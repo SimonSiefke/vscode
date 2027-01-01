@@ -188,13 +188,10 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
 	}
 
 	async $setPerformanceMarks(marks: PerformanceMark[]): Promise<void> {
-		if (this._extensionHostKind === ExtensionHostKind.LocalProcess) {
-			this._performanceMarks.add(this._timerService.setPerformanceMarks('localExtHost', marks));
-		} else if (this._extensionHostKind === ExtensionHostKind.LocalWebWorker) {
-			this._performanceMarks.add(this._timerService.setPerformanceMarks('workerExtHost', marks));
-		} else {
-			this._performanceMarks.add(this._timerService.setPerformanceMarks('remoteExtHost', marks));
-		}
+		const source = this._extensionHostKind === ExtensionHostKind.LocalProcess ? 'localExtHost'
+			: this._extensionHostKind === ExtensionHostKind.LocalWebWorker ? 'workerExtHost'
+				: 'remoteExtHost';
+		this._performanceMarks.add(this._timerService.setPerformanceMarks(source, marks));
 	}
 
 	async $asBrowserUri(uri: UriComponents): Promise<UriComponents> {

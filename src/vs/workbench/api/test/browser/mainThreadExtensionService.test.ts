@@ -4,14 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { constObservable } from '../../../../base/common/observable.js';
 import { mock, upcastPartial } from '../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
-import { IExtensionLockService } from '../../../../platform/extensions/common/extensionLock.js';
 import { NullTelemetryService } from '../../../../platform/telemetry/common/telemetryUtils.js';
 import { ExtensionHostKind } from '../../../services/extensions/common/extensionHostKind.js';
-import { IExtensionService, IInternalExtensionService } from '../../../services/extensions/common/extensions.js';
+import { NullExtensionService } from '../../../services/extensions/common/extensions.js';
 import { IInternalExtHostContext } from '../../../services/extensions/common/extHostCustomers.js';
 import { IWorkbenchLayoutService } from '../../../services/layout/browser/layoutService.js';
 import { ILifecycleService } from '../../../services/lifecycle/common/lifecycle.js';
@@ -20,25 +18,24 @@ import { MainThreadExtensionService } from '../../browser/mainThreadExtensionSer
 
 suite('MainThreadExtensionService', () => {
 
-	const disposables: Pick<DisposableStore, 'add'> = ensureNoDisposablesAreLeakedInTestSuite();
+	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('removes the performance marks of its extension host on dispose', async () => {
-		const never = new Promise<never>(() => { });
 		const timerService = new TimerService(
-			new class extends mock<ILifecycleService>() { override when() { return never; } },
+			// Never restored, so that the timer service does not add the marks of the window
+			new class extends mock<ILifecycleService>() { override when() { return new Promise<never>(() => { }); } },
 			undefined!,
-			new class extends mock<IExtensionService>() { override whenInstalledExtensionsRegistered() { return never; } },
+			new NullExtensionService(),
 			undefined!,
 			undefined!,
 			undefined!,
 			undefined!,
 			NullTelemetryService,
-			new class extends mock<IWorkbenchLayoutService>() { override readonly whenRestored = never; },
+			new class extends mock<IWorkbenchLayoutService>() { },
 		);
 		const createService = () => disposables.add(new MainThreadExtensionService(
 			new class extends mock<IInternalExtHostContext>() {
 				override readonly extensionHostKind = ExtensionHostKind.LocalProcess;
-				override readonly internalExtensionService = new class extends mock<IInternalExtensionService>() { };
 				override readonly isConnected = constObservable(true);
 				override getProxy() { return undefined!; }
 				override _setExtensionHostProxy() { }
@@ -52,7 +49,7 @@ suite('MainThreadExtensionService', () => {
 			timerService,
 			undefined!,
 			undefined!,
-			new class extends mock<IExtensionLockService>() { },
+			undefined!,
 		));
 		const first = createService();
 		const second = createService();

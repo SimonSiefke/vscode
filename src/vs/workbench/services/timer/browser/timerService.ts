@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { IDisposable, markAsSingleton, toDisposable } from '../../../../base/common/lifecycle.js';
 import * as perf from '../../../../base/common/performance.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { IWorkspaceContextService, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
@@ -480,17 +480,13 @@ export const ITimerService = createDecorator<ITimerService>('timerService');
 
 class PerfMarks {
 
-	private readonly _entries: [string, perf.PerformanceMark[]][] = [];
+	private readonly _entries = new Set<[string, perf.PerformanceMark[]]>();
 
 	setMarks(source: string, entries: perf.PerformanceMark[]): IDisposable {
 		const entry: [string, perf.PerformanceMark[]] = [source, entries];
-		this._entries.push(entry);
-		return toDisposable(() => {
-			const index = this._entries.indexOf(entry);
-			if (index !== -1) {
-				this._entries.splice(index, 1);
-			}
-		});
+		this._entries.add(entry);
+		// Most marks are never removed, they must not be reported as a leaked disposable
+		return markAsSingleton(toDisposable(() => this._entries.delete(entry)));
 	}
 
 	getDuration(from: string, to: string): number {
@@ -521,7 +517,7 @@ class PerfMarks {
 	}
 
 	getEntries() {
-		return this._entries.slice(0);
+		return Array.from(this._entries);
 	}
 }
 
