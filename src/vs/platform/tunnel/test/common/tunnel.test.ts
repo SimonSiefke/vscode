@@ -62,16 +62,11 @@ suite('Tunnel', () => {
 			return false;
 		}
 
-		protected retainOrCreateTunnel(addressOrTunnelProvider: IAddressProvider | ITunnelProvider, remoteHost: string, remotePort: number, _localHost: string, localPort: number | undefined, elevateIfNeeded: boolean, privacy?: string, protocol?: string): Promise<RemoteTunnel | string | undefined> | undefined {
-			const existing = this.getTunnelFromMap(remoteHost, remotePort);
-			if (existing) {
-				++existing.refcount;
-				return existing.value;
-			}
+		protected createTunnel(addressOrTunnelProvider: IAddressProvider | ITunnelProvider, remoteHost: string, remotePort: number, _localHost: string, localPort: number | undefined, elevateIfNeeded: boolean, privacy?: string, protocol?: string): Promise<RemoteTunnel | string | undefined> | undefined {
 			if (isTunnelProvider(addressOrTunnelProvider)) {
 				return this.createWithProvider(addressOrTunnelProvider, remoteHost, remotePort, localPort, elevateIfNeeded, privacy, protocol);
 			}
-			return this.addTunnelToMap(remoteHost, remotePort, this.creations.shift()!);
+			return this.creations.shift();
 		}
 	}
 
