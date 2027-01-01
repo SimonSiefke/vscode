@@ -48,7 +48,6 @@ import { NotebookMultiDiffEditorInput } from '../diff/notebookMultiDiffEditorInp
 import { SnapshotContext } from '../../../../services/workingCopy/common/fileWorkingCopy.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../../base/common/errors.js';
-import { ICellRange } from '../../common/notebookRange.js';
 
 interface NotebookProviderInfoStoreMemento {
 	editors: NotebookProviderInfo[];
@@ -193,7 +192,7 @@ export class NotebookProviderInfoStore extends Disposable {
 					return resource.scheme === Schemas.untitled || resource.scheme === Schemas.vscodeNotebookCell || this._fileService.hasProvider(resource);
 				}
 			};
-			const notebookEditorInputFactory: EditorInputFactoryFunction = async ({ resource, options }) => {
+			const notebookEditorInputFactory: EditorInputFactoryFunction = async ({ resource, options }, group) => {
 				let data;
 				if (resource.scheme === Schemas.vscodeNotebookCellOutput) {
 					const outputUriData = CellUri.parseCellOutputUri(resource);
@@ -226,38 +225,23 @@ export class NotebookProviderInfoStore extends Disposable {
 					cellOptions = (options as INotebookEditorOptions | undefined)?.cellOptions;
 				}
 
-				let notebookOptions: INotebookEditorOptions;
-
 				if (resource.scheme === Schemas.vscodeNotebookCellOutput) {
 					if (data?.handle === undefined || !data?.notebook) {
 						throw new Error('Invalid cell handle');
 					}
 
-					const cellUri = CellUri.generate(data.notebook, data.handle);
-
-					cellOptions = { resource: cellUri, options };
-
-					const cellIndex = await this._notebookEditorModelResolverService.resolve(notebookUri)
-						.then(model => model.object.notebook.cells.findIndex(cell => cell.handle === data?.handle))
-						.then(index => index >= 0 ? index : 0);
-
-					const cellIndexesToRanges: ICellRange[] = [{ start: cellIndex, end: cellIndex + 1 }];
-
-					notebookOptions = {
-						...options,
-						cellOptions,
-						viewState: undefined,
-						cellSelections: cellIndexesToRanges
-					};
-				} else {
-					notebookOptions = {
-						...options,
-						cellOptions,
-						viewState: undefined,
-					};
+					// the notebook editor selects and reveals the cell with this uri
+					cellOptions = { resource: CellUri.generate(notebookUri, data.handle), options };
 				}
-				const preferredResourceParam = cellOptions?.resource;
-				const editor = NotebookEditorInput.getOrCreate(this._instantiationService, notebookUri, preferredResourceParam, notebookProviderInfo.id);
+
+				const notebookOptions: INotebookEditorOptions = {
+					...options,
+					cellOptions,
+					viewState: undefined,
+				};
+				// for a cell, use the input that the group already has, because the group would drop a second one without disposing it
+				const existingEditor = data && group.editors.find(candidate => candidate instanceof NotebookEditorInput && candidate.viewType === notebookProviderInfo.id && isEqual(candidate.resource, notebookUri));
+				const editor = existingEditor ?? NotebookEditorInput.getOrCreate(this._instantiationService, notebookUri, cellOptions?.resource, notebookProviderInfo.id);
 				return { editor, options: notebookOptions };
 			};
 
