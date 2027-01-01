@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable, DisposableStore, dispose, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableMap, DisposableStore, dispose, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { IWebWorkerClient, Proxied } from '../../../../../base/common/worker/webWorker.js';
 import { WebWorkerDescriptor } from '../../../../../platform/webWorker/browser/webWorkerDescriptor.js';
@@ -143,10 +143,9 @@ class NotebookEditorModelManager extends Disposable {
 			};
 		};
 
-		const cellHandlers = new Set<NotebookCellTextModel>();
+		const cellHandlers = toDispose.add(new DisposableMap<NotebookCellTextModel>());
 		const addCellContentChangeHandler = (cell: NotebookCellTextModel) => {
-			cellHandlers.add(cell);
-			toDispose.add(cell.onDidChangeContent((e) => {
+			cellHandlers.set(cell, cell.onDidChangeContent((e) => {
 				if (typeof e === 'object' && e.type === 'model') {
 					this._proxy.$acceptCellModelChanged(modelUrl, cell.handle, e.event);
 				}
@@ -213,6 +212,15 @@ class NotebookEditorModelManager extends Disposable {
 							dto.push(e);
 					}
 				});
+
+			if (cellHandlers.size > model.cells.length) {
+				const cells = new Set(model.cells);
+				for (const cell of cellHandlers.keys()) {
+					if (!cells.has(cell)) {
+						cellHandlers.deleteAndDispose(cell);
+					}
+				}
+			}
 
 			this._proxy.$acceptModelChanged(modelUrl.toString(), {
 				rawEvents: dto,
