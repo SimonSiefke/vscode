@@ -346,6 +346,7 @@ abstract class AbstractTreeView extends Disposable implements ITreeView {
 		}
 	}
 
+	private readonly dataProviderListener = this._register(new MutableDisposable());
 	private _dataProvider: ITreeViewDataProvider | undefined;
 	get dataProvider(): ITreeViewDataProvider | undefined {
 		return this._dataProvider;
@@ -426,15 +427,16 @@ abstract class AbstractTreeView extends Disposable implements ITreeView {
 				}
 			};
 			if (this._dataProvider.onDidChangeEmpty) {
-				this._register(this._dataProvider.onDidChangeEmpty(() => {
+				this.dataProviderListener.value = this._dataProvider.onDidChangeEmpty(() => {
 					this.updateCollapseAllToggle();
 					this._onDidChangeWelcomeState.fire();
-				}));
+				});
 			}
 			this.updateMessage();
 			this.refresh();
 		} else {
 			this._dataProvider = undefined;
+			this.dataProviderListener.clear();
 			this.treeDisposables.clear();
 			this.activated = false;
 			this.updateMessage();

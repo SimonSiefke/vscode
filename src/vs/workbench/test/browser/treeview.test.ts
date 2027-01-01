@@ -67,6 +67,17 @@ suite('TreeView', function () {
 		assert.strictEqual(largestBatchSize, 100);
 	});
 
+	test('removing the data provider removes its listener', async () => {
+		const previousDataProvider = treeView.dataProvider;
+		treeView.dataProvider = undefined;
+		let changes = 0;
+		disposables.add(treeView.onDidChangeWelcomeState(() => changes++));
+
+		const children = await previousDataProvider?.getChildren(); // the tree is no longer empty
+
+		assert.deepStrictEqual({ children: children?.length, changes }, { children: 100, changes: 0 });
+	});
+
 	test('tree created in a hidden tree container renders rows once its data loads', async () => {
 		const container = mainWindow.document.body.appendChild($('.monaco-workbench'));
 		disposables.add(toDisposable(() => container.remove()));
