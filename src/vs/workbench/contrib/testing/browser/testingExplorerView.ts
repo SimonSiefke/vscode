@@ -691,6 +691,8 @@ class TestingExplorerViewModel extends Disposable {
 	public tree: TestingObjectTree<FuzzyScore>;
 	private filter: TestsFilter;
 	public readonly projection = this._register(new MutableDisposable<ITestTreeProjection>());
+	private readonly projectionListener = this._register(new MutableDisposable());
+	private readonly projectionScheduler = this._register(new RunOnceScheduler(() => this.applyProjectionChanges(), 200));
 
 	private readonly revealTimeout = this._register(new MutableDisposable());
 	private readonly _viewMode: IContextKey<TestExplorerViewMode>;
@@ -1132,6 +1134,7 @@ class TestingExplorerViewModel extends Disposable {
 
 	private updatePreferredProjection() {
 		this.projection.clear();
+		this.projectionScheduler.cancel();
 
 		const lastState = this.lastViewState.get({});
 		if (this._viewMode.get() === TestExplorerViewMode.List) {
@@ -1140,10 +1143,9 @@ class TestingExplorerViewModel extends Disposable {
 			this.projection.value = this.instantiationService.createInstance(TreeProjection, lastState);
 		}
 
-		const scheduler = this._register(new RunOnceScheduler(() => this.applyProjectionChanges(), 200));
-		this.projection.value.onUpdate(() => {
-			if (!scheduler.isScheduled()) {
-				scheduler.schedule();
+		this.projectionListener.value = this.projection.value.onUpdate(() => {
+			if (!this.projectionScheduler.isScheduled()) {
+				this.projectionScheduler.schedule();
 			}
 		});
 
