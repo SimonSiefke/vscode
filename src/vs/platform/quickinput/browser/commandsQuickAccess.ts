@@ -91,6 +91,10 @@ export abstract class AbstractCommandsQuickAccessProvider extends PickerQuickAcc
 		// Filter
 		const filteredCommandPicks: ICommandQuickPick[] = [];
 		for (const commandPick of allCommandPicks) {
+			commandPick.highlights = undefined;
+			commandPick.description = undefined;
+			commandPick.tfIdfScore = undefined;
+
 			const labelHighlights = AbstractCommandsQuickAccessProvider.WORD_FILTER(filter, commandPick.label) ?? undefined;
 
 			let aliasHighlights: IMatch[] | undefined;
