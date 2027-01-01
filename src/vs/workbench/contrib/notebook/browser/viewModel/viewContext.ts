@@ -11,7 +11,9 @@ export class ViewContext {
 	constructor(
 		readonly notebookOptions: NotebookOptions,
 		readonly eventDispatcher: NotebookEventDispatcher,
-		readonly getBaseCellEditorOptions: (language: string) => IBaseCellEditorOptions
+		readonly getBaseCellEditorOptions: (language: string) => IBaseCellEditorOptions,
+		/** Whether disposing a cell view model removes the undo/redo elements of its cell. */
+		readonly ownsUndoRedoElements = true
 	) {
 	}
 }

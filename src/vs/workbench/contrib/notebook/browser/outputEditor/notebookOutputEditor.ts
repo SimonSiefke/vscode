@@ -7,7 +7,7 @@ import * as DOM from '../../../../../base/browser/dom.js';
 import * as nls from '../../../../../nls.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
-import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { generateUuid } from '../../../../../base/common/uuid.js';
@@ -92,6 +92,8 @@ export class NotebookOutputEditor extends EditorPane implements INotebookDelegat
 	private _notebookOptions: NotebookOptions;
 	private _notebookViewModel: NotebookViewModel | undefined;
 
+	private readonly _inputDisposables = this._register(new DisposableStore());
+
 	private _isDisposed: boolean = false;
 	get isDisposed() {
 		return this._isDisposed;
@@ -130,12 +132,11 @@ export class NotebookOutputEditor extends EditorPane implements INotebookDelegat
 	}
 
 	private async _createOriginalWebview(id: string, viewType: string, resource: URI): Promise<void> {
-		this._outputWebview?.dispose();
-
-		this._outputWebview = this.instantiationService.createInstance(BackLayerWebView, this, id, viewType, resource, {
+		const webview = this._outputWebview = this._inputDisposables.add(this.instantiationService.createInstance(BackLayerWebView, this, id, viewType, resource, {
 			...this._notebookOptions.computeDiffWebviewOptions(),
 			fontFamily: this._generateFontFamily()
-		}, undefined) as BackLayerWebView<ICommonCellInfo>;
+		}, undefined) as BackLayerWebView<ICommonCellInfo>);
+		this._inputDisposables.add(toDisposable(() => webview.element.remove()));
 
 		// attach the webview container to the DOM tree first
 		DOM.append(this._rootElement, this._outputWebview.element);
@@ -162,24 +163,31 @@ export class NotebookOutputEditor extends EditorPane implements INotebookDelegat
 		await super.setInput(input, options, context, token);
 
 		const model = await input.resolve();
+		if (token.isCancellationRequested || this._isDisposed) {
+			return;
+		}
+
 		if (!model) {
 			throw new Error('Invalid notebook output editor input');
 		}
+
+		this._clearInputDisposables();
 
 		const resolvedNotebookEditorModel = model.resolvedNotebookEditorModel;
 
 		await this._createOriginalWebview(generateUuid(), resolvedNotebookEditorModel.viewType, URI.from({ scheme: Schemas.vscodeNotebookCellOutput, path: '', query: 'openIn=notebookOutputEditor' }));
 
 		const notebookTextModel = resolvedNotebookEditorModel.notebook;
-		const eventDispatcher = this._register(new NotebookEventDispatcher());
-		const editorOptions = this._register(new NoopCellEditorOptions());
+		const eventDispatcher = this._inputDisposables.add(new NotebookEventDispatcher());
+		const editorOptions = this._inputDisposables.add(new NoopCellEditorOptions());
 		const viewContext = new ViewContext(
 			this._notebookOptions,
 			eventDispatcher,
-			_language => editorOptions
+			_language => editorOptions,
+			false // the notebook can still be open in a notebook editor
 		);
 
-		this._notebookViewModel = this.instantiationService.createInstance(NotebookViewModel, notebookTextModel.viewType, notebookTextModel, viewContext, null, { isReadOnly: true });
+		this._notebookViewModel = this._inputDisposables.add(this.instantiationService.createInstance(NotebookViewModel, notebookTextModel.viewType, notebookTextModel, viewContext, null, { isReadOnly: true }));
 
 		const cellViewModel = this._notebookViewModel.getCellByHandle(model.cell.handle);
 		if (!cellViewModel) {
@@ -214,6 +222,17 @@ export class NotebookOutputEditor extends EditorPane implements INotebookDelegat
 		};
 
 		this._outputWebview?.createOutput(cellInfo, result, 0, 0);
+	}
+
+	override clearInput(): void {
+		this._clearInputDisposables();
+		super.clearInput();
+	}
+
+	private _clearInputDisposables(): void {
+		this._inputDisposables.clear();
+		this._outputWebview = null;
+		this._notebookViewModel = undefined;
 	}
 
 	private _renderMissingRenderer(viewModel: ICellOutputViewModel, preferredMimeType: string | undefined): IInsetRenderOutput {

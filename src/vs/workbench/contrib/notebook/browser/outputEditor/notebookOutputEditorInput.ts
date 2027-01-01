@@ -66,9 +66,18 @@ export class NotebookOutputEditorInput extends EditorInput {
 		return NotebookOutputEditorInput.ID;
 	}
 
-	override async resolve(): Promise<ResolvedNotebookOutputEditorInputModel> {
+	override async resolve(): Promise<ResolvedNotebookOutputEditorInputModel | null> {
 		if (!this._notebookRef) {
-			this._notebookRef = await this.notebookEditorModelResolverService.resolve(this._notebookUri);
+			const notebookRef = await this.notebookEditorModelResolverService.resolve(this._notebookUri);
+			if (this.isDisposed()) {
+				notebookRef.dispose();
+				return null;
+			}
+			if (this._notebookRef) {
+				notebookRef.dispose(); // resolved by another call in the meantime
+			} else {
+				this._notebookRef = notebookRef;
+			}
 		}
 
 		const cell = this._notebookRef.object.notebook.cells[this.cellIndex];
@@ -138,6 +147,8 @@ export class NotebookOutputEditorInput extends EditorInput {
 	}
 
 	override dispose(): void {
+		this._notebookRef?.dispose();
+		this._notebookRef = undefined;
 		super.dispose();
 	}
 }
