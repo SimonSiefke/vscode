@@ -397,8 +397,8 @@ suite('Editor Parts', () => {
 		const { instantiationService, parts } = await createServices();
 		const container = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
 		disposables.add({ dispose: () => container.remove() });
-		const auxiliary = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId, parts, undefined, 'Auxiliary'));
-		disposables.add(parts.registerPart(auxiliary));
+		const auxiliary = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId, parts, undefined, 'Auxiliary', async () => true, async () => { auxiliary.handleWindowUnload(); registration.dispose(); auxiliary.dispose(); return true; }));
+		const registration = disposables.add(parts.registerPart(auxiliary));
 		auxiliary.create(container);
 		auxiliary.layout(800, 600, 0, 0);
 
@@ -427,8 +427,8 @@ suite('Editor Parts', () => {
 		const { instantiationService, parts } = await createServices();
 		const container = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
 		disposables.add({ dispose: () => container.remove() });
-		const auxiliary = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId, parts, undefined, 'Auxiliary'));
-		disposables.add(parts.registerPart(auxiliary));
+		const auxiliary = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId, parts, undefined, 'Auxiliary', async () => true, async () => { auxiliary.handleWindowUnload(); registration.dispose(); auxiliary.dispose(); return true; }));
+		const registration = disposables.add(parts.registerPart(auxiliary));
 		auxiliary.create(container);
 		auxiliary.layout(800, 600, 0, 0);
 		parts.testMainPart.layout(800, 600, 0, 0);
@@ -864,7 +864,7 @@ suite('Editor Parts', () => {
 		let floatingClosed = 0;
 		const floatingContainer = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
 		disposables.add({ dispose: () => floatingContainer.remove() });
-		const floatingPart = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, floatingWindowId, parts, undefined, 'Floating'));
+		const floatingPart = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, floatingWindowId, parts, undefined, 'Floating', async () => true, async () => { floatingPart.handleWindowUnload(); floatingReg.dispose(); floatingPart.dispose(); return true; }));
 		const floatingReg = disposables.add(parts.registerPart(floatingPart));
 		disposables.add(Event.once(floatingPart.onWillClose)(() => {
 			floatingClosed++;
@@ -876,7 +876,7 @@ suite('Editor Parts', () => {
 		let mainWindowModalClosed = 0;
 		const modalContainer = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
 		disposables.add({ dispose: () => modalContainer.remove() });
-		const modalLikePart = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId, parts, undefined, 'MainModal'));
+		const modalLikePart = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId, parts, undefined, 'MainModal', async () => true, async () => { modalLikePart.handleWindowUnload(); modalReg.dispose(); modalLikePart.dispose(); return true; }));
 		const modalReg = disposables.add(parts.registerPart(modalLikePart));
 		disposables.add(Event.once(modalLikePart.onWillClose)(() => {
 			mainWindowModalClosed++;
@@ -954,7 +954,7 @@ suite('Editor Parts', () => {
 
 		const container = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
 		disposables.add({ dispose: () => container.remove() });
-		const auxiliary = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId + 1, parts, undefined, 'Floating'));
+		const auxiliary = disposables.add(instantiationService.createInstance(AuxiliaryEditorPartImpl, mainWindow.vscodeWindowId + 1, parts, undefined, 'Floating', async () => true, async () => true));
 		disposables.add(parts.registerPart(auxiliary));
 		auxiliary.create(container);
 		auxiliary.layout(800, 600, 0, 0);

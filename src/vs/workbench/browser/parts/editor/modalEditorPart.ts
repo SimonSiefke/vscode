@@ -33,6 +33,7 @@ import { IEditorGroupView, IEditorPartsView } from './editor.js';
 import { EditorPart } from './editorPart.js';
 import { CloseEditorTabAction } from './editorActions.js';
 import { EditorCommandsContextActionRunner } from './editorTabsControl.js';
+import { EditorPane } from './editorPane.js';
 import { IAuxiliaryWindow } from '../../../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
 import { IModalEditorPart, GroupActivationReason } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService, USE_MODAL_EDITOR_SETTING, UseModalEditorMode } from '../../../services/editor/common/editorService.js';
@@ -1424,7 +1425,7 @@ class ModalEditorPartImpl extends EditorPart implements IModalEditorPart {
 
 	private doRemoveLastGroup(): void {
 		if (getActiveWindow().vscodeWindowId !== this.windowId) {
-			this._onWillClose.fire();
+			this.commitClose();
 			return; // do not bring a background or closing window to the front
 		}
 
@@ -1445,6 +1446,14 @@ class ModalEditorPartImpl extends EditorPart implements IModalEditorPart {
 			activeMainGroup?.focus();
 		} else {
 			this.previousActiveElement.focus();
+		}
+
+		this.commitClose();
+	}
+
+	private commitClose(): void {
+		for (const group of this.groups) {
+			EditorPane.clearEditorGroupState(group);
 		}
 
 		this._onWillClose.fire();
@@ -1475,7 +1484,7 @@ class ModalEditorPartImpl extends EditorPart implements IModalEditorPart {
 			}
 		}
 
-		this._onWillClose.fire();
+		this.commitClose();
 
 		return true;
 	}
