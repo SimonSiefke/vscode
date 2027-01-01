@@ -570,7 +570,9 @@ export class DecorationAddon extends Disposable implements ITerminalAddon, IDeco
 	}
 
 	private _showToggleVisibilityQuickPick() {
-		const quickPick = this._register(this._quickInputService.createQuickPick());
+		const disposables = this._register(new DisposableStore());
+		const quickPick = disposables.add(this._quickInputService.createQuickPick());
+		disposables.add(quickPick.onDidHide(() => this._store.delete(disposables)));
 		quickPick.hideInput = true;
 		quickPick.hideCheckAll = true;
 		quickPick.canSelectMany = true;
@@ -595,7 +597,7 @@ export class DecorationAddon extends Disposable implements ITerminalAddon, IDeco
 			}
 		}
 		quickPick.selectedItems = selectedItems;
-		this._register(quickPick.onDidChangeSelection(async e => {
+		disposables.add(quickPick.onDidChangeSelection(async e => {
 			let newValue: 'both' | 'gutter' | 'overviewRuler' | 'never' = 'never';
 			if (e.includes(gutterIcon)) {
 				if (e.includes(overviewRulerIcon)) {
