@@ -16,7 +16,8 @@ import { TestConfigurationService } from '../../../configuration/test/common/tes
 import { DialogMainService } from '../../../dialogs/electron-main/dialogMainService.js';
 import { IEnvironmentMainService } from '../../../environment/electron-main/environmentMainService.js';
 import { TestInstantiationService } from '../../../instantiation/test/common/instantiationServiceMock.js';
-import { NullLogService } from '../../../log/common/log.js';
+import { LogLevel, NullLogService } from '../../../log/common/log.js';
+import { LoggerMainService } from '../../../log/electron-main/loggerService.js';
 import { IProductService } from '../../../product/common/productService.js';
 import { InMemoryTestStateMainService } from '../../../test/electron-main/workbenchTestServices.js';
 import { IThemeMainService } from '../../../theme/electron-main/themeMainService.js';
@@ -26,7 +27,7 @@ import { URI } from '../../../../base/common/uri.js';
 import { NativeParsedArgs } from '../../../environment/common/argv.js';
 import { FocusMode } from '../../../native/common/native.js';
 import { release } from 'os';
-import { BaseWindow } from '../../electron-main/windowImpl.js';
+import { BaseWindow, CodeWindow } from '../../electron-main/windowImpl.js';
 import { defaultBrowserWindowOptions, getAuxiliaryWindowRestoreMode, getClaimedAuxiliaryWindowMode, isBackgroundThrottlingAllowed, isHiddenWindowMode, runWindowRecovery } from '../../electron-main/windows.js';
 
 const displayBounds = { x: 0, y: 0, width: 1440, height: 900 };
@@ -454,4 +455,32 @@ suite('BaseWindow - hidden window mode', () => {
 			assert.deepStrictEqual([notifyFocus.callCount, show.callCount, focus.callCount], [0, 0, 0]);
 		});
 	}
+});
+
+suite('CodeWindow - loggers', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('deregisters the loggers of the outgoing workbench when the window loads again', () => {
+		const logsHome = URI.file(isWindows ? 'C:\\logs' : '/logs');
+		const loggerMainService = store.add(new LoggerMainService(LogLevel.Info, logsHome));
+		const window: CodeWindow = Object.assign(Object.create(CodeWindow.prototype), {
+			_id: 1,
+			_win: { loadURL: () => { } },
+			_onWillLoad: store.add(new Emitter<ILoadEvent>()),
+			wasLoaded: true,
+			logService: store.add(new NullLogService()),
+			loggerMainService,
+			environmentMainService: { isBuilt: true, logsHome },
+			isDocumentEdited: () => false,
+			updateConfiguration: () => { }
+		});
+		// The workbench gets the logs path as `fsPath`, which has a lower-case drive letter on Windows
+		for (const id of ['terminal', 'window1/renderer']) {
+			loggerMainService.registerLogger({ id, resource: URI.file(`${logsHome.fsPath}/${id}.log`) }, 1);
+		}
+
+		window.load(upcastPartial<INativeWindowConfiguration>({}), { isReload: true });
+
+		assert.deepStrictEqual(Array.from(loggerMainService.getRegisteredLoggers(), logger => logger.id), ['terminal']);
+	});
 });
