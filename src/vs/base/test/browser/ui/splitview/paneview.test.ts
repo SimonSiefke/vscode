@@ -4,9 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import * as sinon from 'sinon';
 import { timeout } from '../../../../common/async.js';
 import { toDisposable } from '../../../../common/lifecycle.js';
 import { DEFAULT_PANE_HEADER_SIZE, Pane, PaneView, setGlobalPaneHeaderSize } from '../../../../browser/ui/splitview/paneview.js';
+import { SplitView } from '../../../../browser/ui/splitview/splitview.js';
 import { runWithFakedTimers } from '../../../common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../common/utils.js';
 
@@ -78,6 +80,21 @@ suite('Paneview', () => {
 			overrideSize: 28,
 			restoredSize: 22,
 		});
+	});
+
+	test('releases the previous split view when flipping the orientation', () => {
+		const dispose = sinon.spy(SplitView.prototype, 'dispose');
+		store.add(toDisposable(() => dispose.restore()));
+		const paneView = new PaneView(document.createElement('div'));
+		paneView.addPane(store.add(new TestPane()), 50);
+		paneView.layout(100, 200);
+
+		paneView.flipOrientation(200, 100);
+		paneView.flipOrientation(100, 200);
+		const disposedAfterFlips = dispose.callCount;
+		paneView.dispose();
+
+		assert.deepStrictEqual({ disposedAfterFlips, disposedAtEnd: dispose.callCount - disposedAfterFlips }, { disposedAfterFlips: 2, disposedAtEnd: 1 });
 	});
 
 	test('reveals a pane once its expansion animation ends', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
