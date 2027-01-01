@@ -41,7 +41,7 @@ export class CommentsAccessibleView extends Disposable implements IAccessibleVie
 		if (!commentsView || !focusedCommentNode) {
 			return;
 		}
-		const menus = this._register(new CommentsMenus(menuService));
+		const menus = new CommentsMenus(menuService);
 		menus.setContextKeyService(contextKeyService);
 
 		return new CommentsAccessibleContentProvider(commentsView, focusedCommentNode, menus);
@@ -82,6 +82,7 @@ class CommentsAccessibleContentProvider extends Disposable implements IAccessibl
 	) {
 		super();
 
+		this._register(this._menus);
 		this.actions = [...this._menus.getResourceContextActions(this._focusedCommentNode)].filter(i => i.enabled).map(action => {
 			return {
 				...action,
