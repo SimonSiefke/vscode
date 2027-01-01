@@ -227,4 +227,53 @@ suite('JsonRpcProtocol', () => {
 		assert.deepStrictEqual(sequence, ['request:start', 'request:end', 'notification']);
 		assert.deepStrictEqual(replies, [{ jsonrpc: '2.0', id: 1, result: true }]);
 	});
+
+	test('releases a request when it is handled', async () => {
+		const gate = new DeferredPromise<boolean>();
+		const { protocol } = createProtocol({
+			handleRequest: request => {
+				switch (request.method) {
+					case 'sync': return true;
+					case 'async': return gate.p;
+					default: throw new Error('unexpected');
+				}
+			}
+		});
+		// eslint-disable-next-line local/code-no-bracket-notation-for-identifiers -- Inspect protocol-owned registrations without exposing test-only API.
+		const registrations = protocol['_store']['_toDispose'];
+		const sizes = [registrations.size];
+		const request = (id: number, method: string) => protocol.handleMessage({ jsonrpc: '2.0', id, method });
+
+		await request(1, 'sync');
+		sizes.push(registrations.size);
+		await request(2, 'throws');
+		sizes.push(registrations.size);
+		const pending = request(3, 'async');
+		sizes.push(registrations.size);
+		gate.complete(true);
+		await pending;
+		sizes.push(registrations.size);
+
+		assert.deepStrictEqual(sizes, [0, 0, 0, 1, 0]);
+	});
+
+	test('dispose cancels a request that is still being handled', async () => {
+		const gate = new DeferredPromise<boolean>();
+		let token: CancellationToken | undefined;
+		const { protocol } = createProtocol({
+			handleRequest: (_request, requestToken) => {
+				token = requestToken;
+				return gate.p;
+			}
+		});
+
+		const pending = protocol.handleMessage({ jsonrpc: '2.0', id: 1, method: 'slow' });
+		const cancelledBefore = token?.isCancellationRequested;
+		protocol.dispose();
+		const cancelledAfter = token?.isCancellationRequested;
+		gate.complete(true);
+		await pending;
+
+		assert.deepStrictEqual({ cancelledBefore, cancelledAfter }, { cancelledBefore: false, cancelledAfter: true });
+	});
 });
