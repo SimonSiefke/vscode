@@ -19,6 +19,7 @@ import { TestThemeService } from '../../../../../platform/theme/test/common/test
 import { URI } from '../../../../../base/common/uri.js';
 import { EditorPaneDescriptor, EditorPaneRegistry } from '../../../../browser/editor.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
+import { Event } from '../../../../../base/common/event.js';
 import { DisposableStore, IDisposable } from '../../../../../base/common/lifecycle.js';
 import { TestStorageService, TestWorkspaceTrustManagementService } from '../../../common/workbenchTestServices.js';
 import { extUri } from '../../../../../base/common/resources.js';
@@ -405,6 +406,36 @@ suite('EditorPane', () => {
 		testInputB.dispose();
 		res = memento.loadEditorState(testGroup0, testInputB);
 		assert.ok(!res);
+	});
+
+	test('EditorMemento - does not track an editor input that is already disposed', function () {
+		const testGroup0 = new TestEditorGroupView(0);
+
+		interface TestViewState { line: number }
+
+		class TestEditorInput extends EditorInput {
+			readonly resource = URI.file('/A');
+			trackedCount = 0;
+			override readonly onWillDispose: Event<void> = (listener, thisArgs, disposables) => {
+				this.trackedCount++;
+				return Event.None(listener, thisArgs, disposables);
+			};
+			override get typeId() { return 'testEditorInputForDisposedMementoTest'; }
+		}
+
+		const memento = disposables.add(new EditorMemento<TestViewState>('id', 'key', Object.create(null), 3, new TestEditorGroupsService(), new TestTextResourceConfigurationService()));
+		const openInput = disposables.add(new TestEditorInput());
+		const disposedInput = new TestEditorInput();
+		disposedInput.dispose();
+
+		memento.saveEditorState(testGroup0, openInput, { line: 1 });
+		memento.saveEditorState(testGroup0, disposedInput, { line: 2 });
+
+		assert.deepStrictEqual({
+			openInput: openInput.trackedCount,
+			disposedInput: disposedInput.trackedCount,
+			state: memento.loadEditorState(testGroup0, disposedInput)
+		}, { openInput: 1, disposedInput: 0, state: { line: 2 } });
 	});
 
 	test('EditorMemento - workbench.editor.sharedViewState', function () {
