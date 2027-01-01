@@ -277,7 +277,7 @@ export class MainThreadNotebookKernels implements MainThreadNotebookKernelsShape
 	$removeKernel(handle: number): void {
 		const tuple = this._kernels.get(handle);
 		if (tuple) {
-			tuple[1].dispose();
+			this._disposables.delete(tuple[1]);
 			this._kernels.delete(handle);
 		}
 	}

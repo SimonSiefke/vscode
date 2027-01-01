@@ -7,7 +7,7 @@ import { mock } from '../../../test/common/workbenchTestServices.js';
 import { TestInstantiationService } from '../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { IExtHostContext } from '../../../services/extensions/common/extHostCustomers.js';
 import { INotebookKernel, INotebookKernelService } from '../../../contrib/notebook/common/notebookKernelService.js';
-import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ILanguageService } from '../../../../editor/common/languages/language.js';
 import { INotebookCellExecution, INotebookExecution, INotebookExecutionStateService } from '../../../contrib/notebook/common/notebookExecutionStateService.js';
 import { INotebookService } from '../../../contrib/notebook/common/notebookService.js';
@@ -43,7 +43,7 @@ export class TestMainThreadNotebookKernels extends Disposable {
 
 			override registerKernel(kernel: INotebookKernel) {
 				this.builder.registeredKernels.set(kernel.id, kernel);
-				return Disposable.None;
+				return toDisposable(() => this.builder.registeredKernels.delete(kernel.id));
 			}
 			override onDidChangeSelectedNotebooks = Event.None;
 			override getMatchingKernel() {
