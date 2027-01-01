@@ -5,6 +5,7 @@
 
 import { $, addDisposableListener, EventType } from '../../base/browser/dom.js';
 import { runWhenNearViewport } from '../../base/browser/nearViewport.js';
+import { numberHash } from '../../base/common/hash.js';
 import { raceTimeout } from '../../base/common/async.js';
 import { DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
 import { LinkedMap, Touch } from '../../base/common/map.js';
@@ -170,7 +171,7 @@ function createImageThumbnail(data: Uint8Array, maxSize: number, mimeType: strin
 }
 
 function getThumbnailSource(data: Uint8Array, maxSize: number, mimeType: string): string {
-	return `${maxSize}:${data.byteLength}:${mimeType}`;
+	return `${maxSize}:${data.byteLength}:${mimeType}:${hashImageBytes(data)}`;
 }
 
 function getOrCreateImageThumbnail(cacheKey: string, data: Uint8Array, maxSize: number, mimeType: string): IChatImageThumbnail {
@@ -197,6 +198,14 @@ function getOrCreateImageThumbnail(cacheKey: string, data: Uint8Array, maxSize: 
 		revokeUnusedThumbnailUrl(dropped);
 	}
 	return thumbnail;
+}
+
+function hashImageBytes(data: Uint8Array): number {
+	let result = 0;
+	for (const value of data) {
+		result = numberHash(value, result);
+	}
+	return result;
 }
 
 /** Revokes the URL of a thumbnail that left the cache, once no image shows it anymore. */
