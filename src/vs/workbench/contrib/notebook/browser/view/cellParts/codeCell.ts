@@ -11,7 +11,7 @@ import { raceCancellation } from '../../../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { Event } from '../../../../../../base/common/event.js';
-import { Disposable, IDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, IDisposable, MutableDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { clamp } from '../../../../../../base/common/numbers.js';
 import * as strings from '../../../../../../base/common/strings.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
@@ -49,6 +49,7 @@ export class CodeCell extends Disposable {
 	private _collapsedExecutionIcon: CollapsedCodeCellExecutionIcon;
 	private _cellEditorOptions: CellEditorOptions;
 	private readonly _cellLayout: CodeCellLayout;
+	private readonly _updateOptionsCancellation = this._register(new MutableDisposable());
 	private readonly _debug: (output: string) => void;
 	constructor(
 		private readonly notebookEditor: IActiveNotebookEditorDelegate,
@@ -158,7 +159,7 @@ export class CodeCell extends Disposable {
 		templateData.editor.updateOptions(this._cellEditorOptions.getUpdatedValue(this.viewCell.internalMetadata, this.viewCell.uri));
 
 		const cts = new CancellationTokenSource();
-		this._register({ dispose() { cts.dispose(true); } });
+		this._updateOptionsCancellation.value = toDisposable(() => cts.dispose(true));
 		raceCancellation(this.viewCell.resolveTextModel(), cts.token).then(model => {
 			if (this._isDisposed) {
 				return;

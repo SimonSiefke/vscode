@@ -490,4 +490,23 @@ suite('Notebook cell editor overflow widgets', () => {
 			});
 		});
 	});
+
+	test('code: changing the editor options again cancels the previous model update', async () => {
+		await withFixture(CellKind.Code, async (fixture, viewCell, store) => {
+			const cell = viewCell as CodeCellViewModel;
+			cell.layoutChange({ outerWidth: 600 });
+			const template = ownTemplate(fixture.codeRenderer.renderTemplate(DOM.append(fixture.root, DOM.$('.cell-row'))), store);
+			template.cellParts = template.templateDisposables.add(new CellPartsCollection(mainWindow, [], []));
+			fixture.codeRenderer.renderElement(cell, 0, template, { height: 100 });
+			// The cell observes option changes once its text model is attached.
+			await timeout(0);
+			const updateOptions = sinon.spy(await cell.resolveTextModel(), 'updateOptions');
+
+			cell.lineNumbers = 'on';
+			cell.lineNumbers = 'off';
+			await timeout(0);
+
+			assert.strictEqual(updateOptions.callCount, 1);
+		});
+	});
 });
