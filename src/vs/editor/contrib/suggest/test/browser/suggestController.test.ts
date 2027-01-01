@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { timeout } from '../../../../../base/common/async.js';
+import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
 import { Event } from '../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
@@ -706,5 +706,73 @@ suite('SuggestController', function () {
 		assert.strictEqual(e2.completionModel.items.length, 1);
 		assert.strictEqual(requestCount, 2);
 
+	});
+
+	function registerDisposableCompletions(onDispose: () => void, resolve?: () => Promise<void>): void {
+		disposables.add(languageFeaturesService.completionProvider.register({ scheme: 'test-ctrl' }, {
+			_debugDisplayName: 'test',
+			provideCompletionItems(doc, pos) {
+				return {
+					suggestions: [{
+						kind: CompletionItemKind.Text,
+						label: 'hello',
+						insertText: 'hello',
+						range: Range.fromPositions(pos.with(undefined, 1), pos)
+					}],
+					dispose: onDispose
+				};
+			},
+			resolveCompletionItem: resolve && (async item => {
+				await resolve();
+				return item;
+			})
+		}));
+	}
+
+	test('disposes completions when the cursor leaves the word', async function () {
+		let disposeCount = 0;
+		registerDisposableCompletions(() => disposeCount++);
+
+		editor.setValue('h');
+		editor.setSelection(new Selection(1, 2, 1, 2));
+		for (let i = 1; i <= 3; i++) {
+			const suggested = Event.toPromise(controller.model.onDidSuggest);
+			controller.triggerSuggest();
+			await suggested;
+			assert.strictEqual(disposeCount, i - 1);
+
+			editor.setSelection(new Selection(1, 1, 1, 1));
+			assert.strictEqual(disposeCount, i);
+			editor.setSelection(new Selection(1, 2, 1, 2));
+		}
+	});
+
+	test('keeps completions until the accepted item is resolved', async function () {
+		let disposeCount = 0;
+		const resolved = new DeferredPromise<void>();
+		registerDisposableCompletions(() => disposeCount++, () => resolved.p);
+
+		editor.setValue('h');
+		editor.setSelection(new Selection(1, 2, 1, 2));
+		const suggested = Event.toPromise(controller.model.onDidSuggest);
+		controller.triggerSuggest();
+		await suggested;
+
+		const cancelled = Event.toPromise(controller.model.onDidCancel);
+		controller.acceptSelectedSuggestion(false, false);
+		await cancelled;
+		assert.strictEqual(editor.getValue(), 'hello');
+		assert.strictEqual(disposeCount, 0);
+
+		resolved.complete();
+		await timeout(0);
+		assert.strictEqual(disposeCount, 1);
+
+		// the finished insertion does not keep the completions of later sessions
+		const suggestedAgain = Event.toPromise(controller.model.onDidSuggest);
+		controller.triggerSuggest();
+		await suggestedAgain;
+		editor.setSelection(new Selection(1, 1, 1, 1));
+		assert.strictEqual(disposeCount, 2);
 	});
 });

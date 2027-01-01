@@ -133,6 +133,7 @@ export class SuggestController implements IEditorContribution {
 	get onWillInsertSuggestItem() { return this._onWillInsertSuggestItem.event; }
 
 	private _wantsForceRenderingAbove = false;
+	private _pendingInsertions = 0;
 
 
 	constructor(
@@ -277,6 +278,10 @@ export class SuggestController implements IEditorContribution {
 		this._toDispose.add(this.model.onDidCancel(e => {
 			if (!e.retrigger) {
 				this.widget.value.hideWidget();
+				if (this._pendingInsertions === 0) {
+					// an insertion still needs its item and clears the model when it is done
+					this.model.clear();
+				}
 			}
 		}));
 		this._toDispose.add(this.editor.onDidBlurEditorWidget(() => {
@@ -332,6 +337,7 @@ export class SuggestController implements IEditorContribution {
 		//
 		const tasks: Promise<unknown>[] = [];
 		const cts = new CancellationTokenSource();
+		this._pendingInsertions++;
 
 		// pushing undo stops *before* additional text edits and
 		// *after* the main edit
@@ -501,6 +507,7 @@ export class SuggestController implements IEditorContribution {
 
 		// clear only now - after all tasks are done
 		Promise.all(tasks).finally(() => {
+			this._pendingInsertions--;
 			this._reportSuggestionAcceptedTelemetry(item, model, isResolved, _commandExectionDuration, _additionalEditsAppliedAsync, event.index, event.model.items);
 
 			this.model.clear();
