@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { ActivationFunction, OutputItem, RendererContext } from 'vscode-notebook-renderer';
-import { createOutputContent, appendOutput, scrollableClass } from './textHelper';
+import { clearOutputLength, createOutputContent, appendOutput, scrollableClass } from './textHelper';
 import { HtmlRenderingHook, IDisposable, IRichRenderContext, JavaScriptRenderingHook, OutputWithAppend, RenderOptions } from './rendererTypes';
 import { ttPolicy } from './htmlHelper';
 import { formatStackTrace } from './stackTraceHelper';
@@ -622,10 +622,10 @@ export const activate: ActivationFunction<void> = (ctx) => {
 
 		},
 		disposeOutputItem: (id: string | undefined) => {
-			if (id) {
-				disposables.get(id)?.dispose();
-			} else {
-				disposables.forEach(d => d.dispose());
+			for (const outputId of id ? [id] : [...disposables.keys()]) {
+				disposables.get(outputId)?.dispose();
+				disposables.delete(outputId);
+				clearOutputLength(outputId);
 			}
 		},
 		experimental_registerHtmlRenderingHook: (hook: HtmlRenderingHook): IDisposable => {

@@ -116,6 +116,10 @@ function scrollableArrayOfString(id: string, buffer: string[], linkOptions: Link
 
 const outputLengths: Record<string, number> = {};
 
+export function clearOutputLength(id: string): void {
+	delete outputLengths[id];
+}
+
 function appendScrollableOutput(element: HTMLElement, id: string, appended: string, linkOptions: LinkOptions) {
 	if (!outputLengths[id]) {
 		outputLengths[id] = 0;
