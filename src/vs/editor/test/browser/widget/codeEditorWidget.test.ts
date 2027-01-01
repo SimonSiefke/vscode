@@ -163,14 +163,16 @@ suite('CodeEditorWidget', () => {
 			assert.ok(cursor);
 			const getStyle = () => mainWindow.getComputedStyle(cursor);
 			const radii = [getStyle().borderRadius];
+			// Flat blinking hides the cursor through the opacity of the cursors layer, see ViewCursors.FLAT_BLINK_HIDDEN_OPACITY.
+			const visibility = () => getStyle().visibility === 'visible' && mainWindow.getComputedStyle(cursor.parentElement!).opacity === '1' ? 'visible' : 'hidden';
 
 			clock.tick(750);
-			const visibility = [getStyle().visibility];
+			const visibilities = [visibility()];
 			editor.updateOptions({ cursorShape: 'rounded' });
 			radii.push(getStyle().borderRadius);
-			visibility.push(getStyle().visibility);
+			visibilities.push(visibility());
 			clock.tick(250);
-			visibility.push(getStyle().visibility);
+			visibilities.push(visibility());
 
 			editor.updateOptions({ cursorStyle: 'block' });
 			radii.push(getStyle().borderRadius);
@@ -179,7 +181,7 @@ suite('CodeEditorWidget', () => {
 			editor.updateOptions({ cursorShape: 'square' });
 			radii.push(getStyle().borderRadius);
 
-			assert.deepStrictEqual({ radii, visibility }, {
+			assert.deepStrictEqual({ radii, visibility: visibilities }, {
 				radii: ['0px', '9999px', '0px', '9999px', '0px'],
 				visibility: ['hidden', 'hidden', 'visible'],
 			});
