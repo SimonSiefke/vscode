@@ -164,7 +164,7 @@ export class SearchView extends ViewPane {
 	private treeLabels!: ResourceLabels;
 	private viewletState: ISearchViewState;
 	private messagesElement!: HTMLElement;
-	private readonly messageDisposables: DisposableStore = new DisposableStore();
+	private readonly messageDisposables: DisposableStore = this._register(new DisposableStore());
 	private searchWidgetsContainerElement!: HTMLElement;
 	private searchWidget!: SearchWidget;
 	private size!: dom.Dimension;
@@ -1866,9 +1866,13 @@ export class SearchView extends ViewPane {
 		// Complete up to 100% as needed
 		progressComplete();
 
-		if (shouldDoFinalRefresh) {
+		if (shouldDoFinalRefresh && !this.isDisposed) {
 			// anything that gets called from `getChildren` should not do this, since the tree will refresh anyways.
 			await this.refreshAndUpdateCount();
+		}
+
+		if (this.isDisposed) {
+			return; // The view was closed or moved during the search
 		}
 
 		const allResults = !this.viewModel.searchResult.isEmpty();
@@ -2123,7 +2127,7 @@ export class SearchView extends ViewPane {
 	}
 
 	private updateSearchResultCount(disregardExcludesAndIgnores?: boolean, onlyOpenEditors?: boolean, clear: boolean = false): void {
-		if (this._cachedKeywords.length > 0) {
+		if (this.isDisposed || this._cachedKeywords.length > 0) {
 			return;
 		}
 		const fileCount = this.viewModel.searchResult.fileCount(this.viewModel.searchResult.aiTextSearchResult.hidden);
@@ -2192,6 +2196,10 @@ export class SearchView extends ViewPane {
 	}
 
 	private updateKeywordSuggestionUI(keyword: AISearchKeyword) {
+		if (this.isDisposed) {
+			return;
+		}
+
 		const element = this.messagesElement.firstChild as HTMLDivElement;
 		if (this._cachedKeywords.length > 0) {
 			if (this._cachedKeywords.length >= 3) {
