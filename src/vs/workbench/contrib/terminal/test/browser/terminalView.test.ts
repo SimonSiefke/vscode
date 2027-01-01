@@ -14,10 +14,11 @@ import Severity from '../../../../../base/common/severity.js';
 import { mock, upcastDeepPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { MenuItemAction } from '../../../../../platform/actions/common/actions.js';
+import { IViewDescriptorService, ViewContainerLocation } from '../../../../common/views.js';
 import { TestTerminalGroupService, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { ITerminalConfigurationService, ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../browser/terminal.js';
 import { ITerminalAppearanceCustomization } from '../../browser/terminalActions.js';
-import { SingleTerminalTabActionViewItem } from '../../browser/terminalView.js';
+import { SingleTerminalTabActionViewItem, TerminalViewPane } from '../../browser/terminalView.js';
 import { ITerminalConfiguration } from '../../common/terminal.js';
 import '../../browser/media/terminal.css';
 
@@ -96,5 +97,39 @@ suite('Single terminal tab layout', () => {
 		titleChange.fire(instance);
 		await Promise.resolve();
 		checkLayout(false);
+	});
+});
+
+suite('TerminalViewPane', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	class TestTerminalViewPane extends TerminalViewPane {
+		override renderBody(container: HTMLElement): void { super.renderBody(container); }
+	}
+
+	test('disposes the icon styles together with the view', () => {
+		const instantiationService = workbenchInstantiationService(undefined, store);
+		const iconChange = store.add(new Emitter<{ instance: ITerminalInstance; userInitiated: boolean }>());
+		instantiationService.stub(IViewDescriptorService, new class extends mock<IViewDescriptorService>() {
+			override readonly onDidChangeLocation = Event.None;
+			override getViewLocationById() { return ViewContainerLocation.Panel; }
+		});
+		instantiationService.stub(ITerminalService, new class extends mock<ITerminalService>() {
+			// Without process support the view only shows its welcome content
+			override readonly isProcessSupportRegistered = false;
+			override readonly instances = [];
+			override readonly onDidRegisterProcessSupport = Event.None;
+			override readonly onDidChangeInstances = Event.None;
+			override readonly onDidChangeConnectionState = Event.None;
+			override readonly onAnyInstanceAddedCapabilityType = Event.None;
+			override readonly onAnyInstanceIconChange = iconChange.event;
+		});
+		const view = store.add(instantiationService.createInstance(TestTerminalViewPane, { id: 'testTerminalView', title: 'Terminal' }));
+		view.renderBody($('div'));
+
+		const listensWhileOpen = iconChange.hasListeners();
+		view.dispose();
+
+		assert.deepStrictEqual({ listensWhileOpen, listensAfterDispose: iconChange.hasListeners() }, { listensWhileOpen: true, listensAfterDispose: false });
 	});
 });

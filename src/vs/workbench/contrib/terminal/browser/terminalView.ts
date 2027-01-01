@@ -195,7 +195,7 @@ export class TerminalViewPane extends ViewPane {
 		this._parentDomElement = container;
 		this._parentDomElement.classList.add('integrated-terminal');
 		domStylesheetsJs.createStyleSheet(this._parentDomElement);
-		this._instantiationService.createInstance(TerminalThemeIconStyle, this._parentDomElement);
+		this._register(this._instantiationService.createInstance(TerminalThemeIconStyle, this._parentDomElement));
 
 		if (!this.shouldShowWelcome()) {
 			this._createTabsView();
