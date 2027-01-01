@@ -4,19 +4,30 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { timeout } from '../../../../../../base/common/async.js';
+import { DisposableStore, ImmortalReference } from '../../../../../../base/common/lifecycle.js';
 import { ResourceMap, ResourceSet } from '../../../../../../base/common/map.js';
 import { Schemas } from '../../../../../../base/common/network.js';
 import { ITransaction, ObservablePromise, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
+import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { nullDocumentDiff } from '../../../../../../editor/common/diff/documentDiffProvider.js';
 import { ITextModel } from '../../../../../../editor/common/model.js';
+import { ITextModelService } from '../../../../../../editor/common/services/resolverService.js';
+import { IUndoRedoService } from '../../../../../../platform/undoRedo/common/undoRedo.js';
 import { SaveReason } from '../../../../../common/editor.js';
-import { CellEditType, CellKind, ICell, ICellEditOperation, NotebookCellsChangeType } from '../../../../notebook/common/notebookCommon.js';
+import { IFilesConfigurationService } from '../../../../../services/filesConfiguration/common/filesConfigurationService.js';
+import { NotebookTextModel } from '../../../../notebook/common/model/notebookTextModel.js';
+import { setupInstantiationService } from '../../../../notebook/test/browser/testNotebookEditor.js';
+import { CellEditType, CellKind, ICell, ICellEditOperation, IResolvedNotebookEditorModel, NotebookCellsChangeType } from '../../../../notebook/common/notebookCommon.js';
 import { ChatEditingModifiedNotebookEntry } from '../../../browser/chatEditing/chatEditingModifiedNotebookEntry.js';
 import { adjustCellDiffAndOriginalModelBasedOnCellAddDelete, adjustCellDiffAndOriginalModelBasedOnCellMovements, adjustCellDiffForKeepingAnInsertedCell, adjustCellDiffForRevertingADeletedCell, adjustCellDiffForRevertingAnInsertedCell } from '../../../browser/chatEditing/notebook/helpers.js';
 import { ICellDiffInfo } from '../../../browser/chatEditing/notebook/notebookCellChanges.js';
-import { ModifiedFileEntryState } from '../../../common/editing/chatEditingService.js';
+import { createSnapshot } from '../../../browser/chatEditing/notebook/chatEditingModifiedNotebookSnapshot.js';
+import { IChatService } from '../../../common/chatService/chatService.js';
+import { ChatEditKind, IModifiedEntryTelemetryInfo, ModifiedFileEntryState } from '../../../common/editing/chatEditingService.js';
+import { IChatResponseModel } from '../../../common/model/chatModel.js';
 import { hash } from '../../../../../../base/common/hash.js';
 import { generateUuid } from '../../../../../../base/common/uuid.js';
 
@@ -1975,6 +1986,109 @@ suite('ChatEditingModifiedNotebookEntry', function () {
 				reason: SaveReason.AUTO,
 				skipSaveParticipants: true,
 			});
+		});
+	});
+	suite('Undo', function () {
+		const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+		function createEntry(entryStore: Pick<DisposableStore, 'add'> = store) {
+			const instantiationService = setupInstantiationService(store);
+			instantiationService.stub(IFilesConfigurationService, { getAutoSaveConfiguration: () => ({}) });
+			instantiationService.stub(IChatService, { notifyUserAction() { } });
+			// the text models of the cells are not needed here
+			instantiationService.stub(ITextModelService, { createModelReference: () => new Promise<never>(() => { }) });
+
+			const createReference = (scheme: string) => new ImmortalReference(upcastPartial<IResolvedNotebookEditorModel>({
+				notebook: store.add(instantiationService.createInstance(NotebookTextModel, 'notebook', URI.from({ scheme, path: '/test.ipynb' }), [], {}, {
+					transientCellMetadata: {}, transientDocumentMetadata: {}, transientOutputs: false, cellContentMetadata: {}
+				}))
+			}));
+			// an untitled notebook is not watched and not saved
+			const modifiedReference = createReference(Schemas.untitled);
+			const modified = modifiedReference.object.notebook;
+			const entry = entryStore.add(instantiationService.createInstance(
+				ChatEditingModifiedNotebookEntry,
+				modifiedReference,
+				createReference('original'),
+				{ collapse() { } },
+				undefined,
+				upcastPartial<IModifiedEntryTelemetryInfo>({ sessionResource: URI.parse('chat:/session') }),
+				ChatEditKind.Modified,
+				createSnapshot(modified, undefined, 1024),
+			));
+			const response = upcastPartial<IChatResponseModel>({
+				requestId: 'request',
+				isInProgress: observableValue('isInProgress', true),
+				session: upcastPartial<IChatResponseModel['session']>({ getRequests: () => [] }),
+			});
+			const insertCell = () => modified.applyEdits([{
+				editType: CellEditType.Replace, index: 0, count: 0,
+				cells: [{ cellKind: CellKind.Code, language: 'python', source: 'print(1)', mime: undefined, outputs: [] }]
+			}], true, undefined, () => undefined, undefined, false);
+			return { entry, modified, insertCell, response, undoRedoService: instantiationService.get(IUndoRedoService) };
+		}
+
+		test('undo and redo update a pending entry', async function () {
+			const { entry, modified, insertCell, response, undoRedoService } = createEntry();
+			entry.acceptStreamingEditsStart(response, undefined, undefined);
+			insertCell();
+
+			await undoRedoService.undo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [0, ModifiedFileEntryState.Rejected]);
+
+			await undoRedoService.redo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [1, ModifiedFileEntryState.Rejected]);
+		});
+
+		test('undo rejects an accepted entry and redo accepts it again', async function () {
+			const { entry, modified, insertCell, response, undoRedoService } = createEntry();
+			entry.acceptStreamingEditsStart(response, undefined, undefined);
+			insertCell();
+			await entry.accept();
+
+			await undoRedoService.undo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [0, ModifiedFileEntryState.Rejected]);
+
+			await undoRedoService.redo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [1, ModifiedFileEntryState.Accepted]);
+		});
+
+		test('undo and redo only change the notebook after the entry is disposed', async function () {
+			const { entry, modified, insertCell, response, undoRedoService } = createEntry();
+			entry.acceptStreamingEditsStart(response, undefined, undefined);
+			insertCell();
+			const state = entry.state.get();
+			entry.dispose();
+
+			await undoRedoService.undo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [0, state]);
+
+			await undoRedoService.redo(modified.uri);
+			assert.deepStrictEqual([modified.cells.length, entry.state.get()], [1, state]);
+		});
+
+		test('the undo history does not keep a disposed entry and its response in memory', async function () {
+			if (typeof globalThis.gc !== 'function') {
+				this.skip(); // Run the Electron suite with --js-flags=--expose-gc.
+			}
+
+			function createDisposedEntry() {
+				const entryStore = new DisposableStore();
+				const { entry, modified, response, undoRedoService } = createEntry(entryStore);
+				entry.acceptStreamingEditsStart(response, undefined, undefined);
+				entryStore.dispose();
+				return { canUndo: undoRedoService.canUndo(modified.uri), entry: new WeakRef(entry), response: new WeakRef(response) };
+			}
+
+			const { canUndo, entry, response } = createDisposedEntry();
+			// A WeakRef keeps its target alive until the end of the current job.
+			await timeout(0);
+			await globalThis.gc!({ type: 'major', execution: 'async' });
+
+			assert.deepStrictEqual(
+				{ canUndo, entryReleased: entry.deref() === undefined, responseReleased: response.deref() === undefined },
+				{ canUndo: true, entryReleased: true, responseReleased: true }
+			);
 		});
 	});
 
