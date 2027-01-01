@@ -106,6 +106,7 @@ export class UserDataProfilesEditor extends EditorPane implements IUserDataProfi
 	private profileWidget: ProfileWidget | undefined;
 
 	private model: UserDataProfilesEditorModel | undefined;
+	private readonly modelListener = this._register(new MutableDisposable());
 	private templates: readonly IProfileTemplateInfo[] = [];
 
 	constructor(
@@ -374,8 +375,8 @@ export class UserDataProfilesEditor extends EditorPane implements IUserDataProfi
 			}
 		});
 		this.updateProfilesList();
-		this._register(this.model.onDidChange(element =>
-			this.updateProfilesList(element)));
+		this.modelListener.value = this.model.onDidChange(element =>
+			this.updateProfilesList(element));
 	}
 
 	override focus(): void {
