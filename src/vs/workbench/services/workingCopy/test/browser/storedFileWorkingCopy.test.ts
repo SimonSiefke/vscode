@@ -14,6 +14,7 @@ import { getLastResolvedFileStat, TestServiceAccessor, workbenchInstantiationSer
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { basename } from '../../../../../base/common/resources.js';
 import { FileChangesEvent, FileChangeType, FileOperationError, FileOperationResult, IFileStatWithMetadata, IWriteFileOptions, NotModifiedSinceFileOperationError } from '../../../../../platform/files/common/files.js';
+import { NoOpNotification } from '../../../../../platform/notification/common/notification.js';
 import { SaveReason, SaveSourceRegistry } from '../../../../common/editor.js';
 import { Promises, timeout } from '../../../../../base/common/async.js';
 import { consumeReadable, consumeStream, isReadableStream } from '../../../../../base/common/stream.js';
@@ -787,6 +788,43 @@ suite('StoredFileWorkingCopy', function () {
 			assert.strictEqual(workingCopy.isDirty(), false);
 			assert.strictEqual(workingCopy.hasState(StoredFileWorkingCopyState.ORPHAN), false);
 		});
+	});
+
+	test('closing a save error notification removes its listeners', async () => {
+		class TestNotificationHandle extends NoOpNotification {
+			private readonly closeEmitter = disposables.add(new Emitter<void>());
+			override readonly onDidClose = this.closeEmitter.event;
+			override close(): void {
+				this.closeEmitter.fire();
+			}
+		}
+
+		const handles: TestNotificationHandle[] = [];
+		accessor.notificationService.notify = () => {
+			const handle = new TestNotificationHandle();
+			handles.push(handle);
+			return handle;
+		};
+
+		await workingCopy.resolve();
+		accessor.fileService.writeShouldThrowError = new FileOperationError('write error', FileOperationResult.FILE_PERMISSION_DENIED);
+
+		const registrations = Reflect.get(Reflect.get(workingCopy, '_store'), '_toDispose') as ReadonlySet<unknown>;
+		const before = registrations.size;
+		const sizes: number[] = [];
+		for (let i = 0; i < 2; i++) {
+			await workingCopy.save({ force: true });
+			handles[i].close();
+			sizes.push(registrations.size - before);
+		}
+		assert.deepStrictEqual({ handles: handles.length, sizes }, { handles: 2, sizes: [0, 0] });
+
+		// a successful save closes the notification
+		await workingCopy.save({ force: true });
+		assert.strictEqual(registrations.size - before, 1);
+		accessor.fileService.writeShouldThrowError = undefined;
+		await workingCopy.save({ force: true });
+		assert.strictEqual(registrations.size - before, 0);
 	});
 
 	test('save (errors)', async () => {
