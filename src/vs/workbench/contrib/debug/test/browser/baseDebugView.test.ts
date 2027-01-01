@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import * as sinon from 'sinon';
 import * as dom from '../../../../../base/browser/dom.js';
 import { HighlightedLabel } from '../../../../../base/browser/ui/highlightedlabel/highlightedLabel.js';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
@@ -33,6 +34,7 @@ suite('Debug - Base Debug View', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 	let renderer: DebugExpressionRenderer;
 	let configurationService: TestConfigurationService;
+	let instantiationService: TestInstantiationService;
 
 	function assertVariable(session: MockSession, scope: Scope, disposables: Pick<DisposableStore, 'add'>, displayType: boolean) {
 		let variable = new Variable(session, 1, scope, 2, 'foo', 'bar.foo', undefined, 0, 0, undefined, {}, 'string');
@@ -98,7 +100,7 @@ suite('Debug - Base Debug View', () => {
 	 * Instantiate services for use by the functions being tested.
 	 */
 	setup(() => {
-		const instantiationService: TestInstantiationService = workbenchInstantiationService(undefined, disposables);
+		instantiationService = workbenchInstantiationService(undefined, disposables);
 		configurationService = instantiationService.createInstance(TestConfigurationService);
 		instantiationService.stub(IConfigurationService, configurationService);
 		instantiationService.stub(ITunnelService, { canTunnel: () => false });
@@ -189,6 +191,19 @@ suite('Debug - Base Debug View', () => {
 		store.add(renderer.renderValue(container, expression, { colorize: true }));
 		assert.ok(container.querySelector('a'));
 		assert.strictEqual(container.querySelector('a')!.textContent, expression.value);
+	});
+
+	test('releases the links of the previous hover when the hover is shown again', () => {
+		const setupManagedHover = sinon.spy(NullHoverService.setupManagedHover);
+		instantiationService.stub(IHoverService, { ...NullHoverService, setupManagedHover });
+		const hoverRenderer = instantiationService.createInstance(DebugExpressionRenderer);
+		disposables.add(hoverRenderer.renderValue($('.container'), 'https://example.com', { wasANSI: true }));
+		const createContent = setupManagedHover.firstCall.args[2] as () => HTMLElement;
+		const links = [createContent(), createContent()].map(content => content.querySelector('a')!);
+
+		// A link that still has its listeners gets this class while the modifier key is pressed
+		links.forEach(link => link.dispatchEvent(new MouseEvent('mousemove', { ctrlKey: true, metaKey: true })));
+		assert.deepStrictEqual(links.map(link => link.classList.contains('pointer')), [false, true]);
 	});
 
 	test('render variable', () => {
