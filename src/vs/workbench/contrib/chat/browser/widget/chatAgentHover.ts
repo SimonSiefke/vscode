@@ -9,7 +9,7 @@ import { renderIcon } from '../../../../../base/browser/ui/iconLabel/iconLabels.
 import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
-import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../../../base/common/network.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { URI } from '../../../../../base/common/uri.js';
@@ -28,6 +28,8 @@ export class ChatAgentHover extends Disposable {
 	private readonly extensionName: HTMLElement;
 	private readonly publisherName: HTMLElement;
 	private readonly description: HTMLElement;
+
+	private readonly extensionLookup = this._register(new MutableDisposable<CancellationTokenSource>());
 
 	private readonly _onDidChangeContents = this._register(new Emitter<void>());
 	public readonly onDidChangeContents: Event<void> = this._onDidChangeContents.event;
@@ -106,10 +108,14 @@ export class ChatAgentHover extends Disposable {
 		this.domNode.classList.toggle('allowedName', isAllowed);
 
 		this.domNode.classList.toggle('verifiedPublisher', false);
+		this.extensionLookup.clear();
 		if (!agent.isDynamic) {
-			const cancel = this._register(new CancellationTokenSource());
+			const cancel = this.extensionLookup.value = new CancellationTokenSource();
 			this.extensionService.getExtensions([{ id: agent.extensionId.value }], cancel.token).then(extensions => {
-				cancel.dispose();
+				if (this.extensionLookup.value !== cancel) {
+					return; // another agent is shown now
+				}
+				this.extensionLookup.clear();
 				const extension = extensions[0];
 				if (extension?.publisherDomain?.verified) {
 					this.domNode.classList.toggle('verifiedPublisher', true);
