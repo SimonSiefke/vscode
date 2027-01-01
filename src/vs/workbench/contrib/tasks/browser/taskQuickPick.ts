@@ -107,7 +107,10 @@ export class TaskQuickPick extends Disposable {
 		];
 		const entry: ITaskTwoLevelQuickPickEntry = { label: TaskQuickPick.getTaskLabelWithIcon(task, this._guessTaskLabel(task)), description: this._taskService.getTaskDescription(task), task, detail: this._showDetail() ? task.configurationProperties.detail : undefined, buttons };
 		const disposable = TaskQuickPick.applyColorStyles(task, entry, this._themeService);
-		if (disposable) {
+		if (this._store.isDisposed) {
+			// The picker was closed while its entries were loading
+			disposable?.dispose();
+		} else if (disposable) {
 			this._register(disposable);
 		}
 		return entry;
@@ -316,6 +319,7 @@ export class TaskQuickPick extends Disposable {
 			disposables.add(Event.once(picker.onDidAccept)(async () => {
 				resolve(picker.selectedItems ? picker.selectedItems[0] : undefined);
 			}));
+			disposables.add(Event.once(picker.onDidHide)(() => resolve(undefined)));
 		});
 		return firstLevelPickerResult?.task;
 	}
@@ -336,6 +340,7 @@ export class TaskQuickPick extends Disposable {
 			disposables.add(Event.once(picker.onDidAccept)(async () => {
 				resolve(picker.selectedItems ? picker.selectedItems[0] : undefined);
 			}));
+			disposables.add(Event.once(picker.onDidHide)(() => resolve(undefined)));
 		});
 		return secondLevelPickerResult;
 	}
