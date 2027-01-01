@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ResourceMap } from '../../../base/common/map.js';
-import { isEqualOrParent } from '../../../base/common/resources.js';
+import { extUriBiasedIgnorePathCase } from '../../../base/common/resources.js';
 import { URI } from '../../../base/common/uri.js';
 import { Event } from '../../../base/common/event.js';
 import { refineServiceDecorator } from '../../instantiation/common/instantiation.js';
@@ -95,7 +95,7 @@ export class LoggerMainService extends LoggerService implements ILoggerMainServi
 
 	deregisterLoggers(windowId: number, folder?: URI): void {
 		for (const [resource, resourceWindow] of this.loggerResourcesByWindow) {
-			if (resourceWindow === windowId && (!folder || isEqualOrParent(resource, folder))) {
+			if (resourceWindow === windowId && (!folder || extUriBiasedIgnorePathCase.isEqualOrParent(resource, folder))) {
 				this.deregisterLogger(resource);
 			}
 		}

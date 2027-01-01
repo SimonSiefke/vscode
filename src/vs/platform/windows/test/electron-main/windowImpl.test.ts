@@ -461,36 +461,26 @@ suite('CodeWindow - loggers', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('deregisters the loggers of the outgoing workbench when the window loads again', () => {
-		const loggerMainService = store.add(new LoggerMainService(LogLevel.Info, URI.file('/logs')));
+		const logsHome = URI.file(isWindows ? 'C:\\logs' : '/logs');
+		const loggerMainService = store.add(new LoggerMainService(LogLevel.Info, logsHome));
 		const window: CodeWindow = Object.assign(Object.create(CodeWindow.prototype), {
 			_id: 1,
-			_win: { loadURL: () => { }, setTitle: () => { } },
+			_win: { loadURL: () => { } },
 			_onWillLoad: store.add(new Emitter<ILoadEvent>()),
-			readyState: 0,
-			wasLoaded: false,
+			wasLoaded: true,
 			logService: store.add(new NullLogService()),
 			loggerMainService,
-			environmentMainService: { isBuilt: true, logsHome: URI.file('/logs') },
-			productService: { nameLong: 'Test' },
+			environmentMainService: { isBuilt: true, logsHome },
 			isDocumentEdited: () => false,
-			getRepresentedFilename: () => undefined,
 			updateConfiguration: () => { }
 		});
-		const register = (id: string, windowId?: number) => loggerMainService.registerLogger({ id, resource: URI.file(`/logs/${id}.log`) }, windowId);
-		const registered = () => Array.from(loggerMainService.getRegisteredLoggers(), logger => logger.id);
+		// The workbench gets the logs path as `fsPath`, which has a lower-case drive letter on Windows
+		for (const id of ['terminal', 'window1/renderer']) {
+			loggerMainService.registerLogger({ id, resource: URI.file(`${logsHome.fsPath}/${id}.log`) }, 1);
+		}
 
-		register('main');
-		register('window2/renderer', 2);
-		window.load(upcastPartial<INativeWindowConfiguration>({}));
-		register('terminal', 1);
-		register('window1/firstLoad', 1);
-		const beforeReload = registered();
 		window.load(upcastPartial<INativeWindowConfiguration>({}), { isReload: true });
-		register('window1/secondLoad', 1);
 
-		assert.deepStrictEqual({ beforeReload, afterReload: registered() }, {
-			beforeReload: ['main', 'window2/renderer', 'terminal', 'window1/firstLoad'],
-			afterReload: ['main', 'window2/renderer', 'terminal', 'window1/secondLoad']
-		});
+		assert.deepStrictEqual(Array.from(loggerMainService.getRegisteredLoggers(), logger => logger.id), ['terminal']);
 	});
 });
