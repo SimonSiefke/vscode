@@ -139,6 +139,8 @@ export function setWindowPinnedViewContainers(storageService: IStorageService, k
 
 export class PaneCompositeBar extends Disposable {
 
+	private static readonly iconRules = new Set</* css rule */ string>();
+
 	private readonly viewContainerDisposables = this._register(new DisposableMap<string, IDisposable>());
 
 	private readonly compositeBar: CompositeBar;
@@ -494,14 +496,20 @@ export class PaneCompositeBar extends Disposable {
 				const iconId = `activity-${id.replace(/\./g, '-')}-${hash.digest()}`;
 				const iconClass = `.monaco-workbench .${this.options.partContainerClass} .monaco-action-bar .action-label.${iconId}`;
 				classNames = [iconId, 'uri-icon'];
-				createCSSRule(iconClass, `
+				const iconRule = `
 				mask: ${cssUrl} no-repeat 50% 50%;
 				mask-size: var(--activity-bar-icon-size, ${this.options.iconSize}px);
 				-webkit-mask: ${cssUrl} no-repeat 50% 50%;
 				-webkit-mask-size: var(--activity-bar-icon-size, ${this.options.iconSize}px);
 				mask-origin: padding;
 				-webkit-mask-origin: padding;
-			`);
+			`;
+				// Add the rule only once, it stays in the shared stylesheet when the view container is hidden
+				const iconRuleKey = `${iconClass} {${iconRule}}`;
+				if (!PaneCompositeBar.iconRules.has(iconRuleKey)) {
+					PaneCompositeBar.iconRules.add(iconRuleKey);
+					createCSSRule(iconClass, iconRule);
+				}
 			} else if (ThemeIcon.isThemeIcon(icon)) {
 				classNames = ThemeIcon.asClassNameArray(icon);
 			}

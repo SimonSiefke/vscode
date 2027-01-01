@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { mock } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
@@ -1259,6 +1260,7 @@ suite('ActivitybarPart', () => {
 			readonly onDidChangeActiveViewDescriptorsEmitter = disposables.add(new Emitter<{ added: []; removed: [] }>());
 			override readonly onDidChangeActiveViewDescriptors = this.onDidChangeActiveViewDescriptorsEmitter.event;
 			override title: string;
+			override get icon() { return this.viewContainer.icon; }
 			constructor(override readonly viewContainer: ViewContainer) {
 				super();
 				this.title = viewContainer.title.value;
@@ -1315,6 +1317,11 @@ suite('ActivitybarPart', () => {
 			// A view of an empty view container becomes active
 			showViewContainer: (viewContainer: ViewContainer) => {
 				activeViewContainers.add(viewContainer.id);
+				getViewContainerModel(viewContainer).onDidChangeActiveViewDescriptorsEmitter.fire({ added: [], removed: [] });
+			},
+			// The last active view of a view container becomes inactive
+			hideViewContainer: (viewContainer: ViewContainer) => {
+				activeViewContainers.delete(viewContainer.id);
 				getViewContainerModel(viewContainer).onDidChangeActiveViewDescriptorsEmitter.fire({ added: [], removed: [] });
 			},
 			moveViewContainer: (viewContainer: ViewContainer, to: ViewContainerLocation) => {
@@ -1587,6 +1594,23 @@ suite('ActivitybarPart', () => {
 		registerViewContainer({ ...createViewContainer('late'), hideIfEmpty: true });
 
 		assert.deepStrictEqual({ visible: bar.getPaneCompositeIds(), renderedItems: parent.querySelectorAll('.composite-bar .action-item').length, opened: paneCompositePart.opened }, { visible: ['explorer'], renderedItems: 1, opened: ['explorer'] });
+	});
+
+	test('a bar adds the CSS rule of an image icon only once, also when the view container is shown again or its title changes', () => {
+		const imageIcon = { ...createViewContainer('image-icon'), icon: URI.file('/extension/icon.svg'), hideIfEmpty: true };
+		const { createBar, renderBar, showViewContainer, hideViewContainer, renameViewContainer } = createPaneCompositeBar([{ id: 'explorer', pinned: true, visible: true }, { id: 'image-icon', pinned: true, visible: true }], [createViewContainer('explorer'), imageIcon]);
+		const parent = renderBar(createBar(), 48, 1000);
+		const countIcons = () => parent.querySelectorAll('.action-label.uri-icon').length;
+
+		showViewContainer(imageIcon);
+		hideViewContainer(imageIcon);
+		const hidden = countIcons();
+		showViewContainer(imageIcon);
+		renameViewContainer(imageIcon, 'another title');
+		renderBar(createBar(), 48, 1000);
+
+		const iconRules = [...mainWindow.document.styleSheets].flatMap(sheet => Array.from(sheet.cssRules)).filter(rule => rule.cssText.includes('.activity-image-icon-'));
+		assert.deepStrictEqual({ hidden, shown: countIcons(), rules: iconRules.length }, { hidden: 0, shown: 1, rules: 1 });
 	});
 
 	test('the pinned view containers of the bars that store them under a key change as those of the window or those of the profile change', () => {
