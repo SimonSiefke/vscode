@@ -7,6 +7,7 @@ import { toAction } from '../../../base/common/actions.js';
 import { VSBuffer } from '../../../base/common/buffer.js';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { SerializedError, transformErrorFromSerialization } from '../../../base/common/errors.js';
+import { DisposableStore } from '../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../base/common/network.js';
 import Severity from '../../../base/common/severity.js';
 import { URI, UriComponents } from '../../../base/common/uri.js';
@@ -38,6 +39,7 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
 	private readonly _extensionHostKind: ExtensionHostKind;
 	private readonly _internalExtensionService: IInternalExtensionService;
 	private readonly _extensionLocks: MainThreadExtensionLocks;
+	private readonly _performanceMarks = new DisposableStore();
 
 	constructor(
 		extHostContext: IExtHostContext,
@@ -64,6 +66,7 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
 
 	public dispose(): void {
 		this._extensionLocks.dispose();
+		this._performanceMarks.dispose();
 	}
 
 	$getExtension(extensionId: string) {
@@ -185,13 +188,10 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
 	}
 
 	async $setPerformanceMarks(marks: PerformanceMark[]): Promise<void> {
-		if (this._extensionHostKind === ExtensionHostKind.LocalProcess) {
-			this._timerService.setPerformanceMarks('localExtHost', marks);
-		} else if (this._extensionHostKind === ExtensionHostKind.LocalWebWorker) {
-			this._timerService.setPerformanceMarks('workerExtHost', marks);
-		} else {
-			this._timerService.setPerformanceMarks('remoteExtHost', marks);
-		}
+		const source = this._extensionHostKind === ExtensionHostKind.LocalProcess ? 'localExtHost'
+			: this._extensionHostKind === ExtensionHostKind.LocalWebWorker ? 'workerExtHost'
+				: 'remoteExtHost';
+		this._performanceMarks.add(this._timerService.setPerformanceMarks(source, marks));
 	}
 
 	async $asBrowserUri(uri: UriComponents): Promise<UriComponents> {

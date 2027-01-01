@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IDisposable, markAsSingleton, toDisposable } from '../../../../base/common/lifecycle.js';
 import * as perf from '../../../../base/common/performance.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { IWorkspaceContextService, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
@@ -450,8 +451,9 @@ export interface ITimerService {
 	/**
 	 * Deliver performance marks from a source, like the main process or extension hosts.
 	 * The source argument acts as an identifier and therefore it must be unique.
+	 * @returns a disposable that removes the marks again
 	 */
-	setPerformanceMarks(source: string, marks: perf.PerformanceMark[]): void;
+	setPerformanceMarks(source: string, marks: perf.PerformanceMark[]): IDisposable;
 
 	/**
 	 * Get all currently known performance marks by source. There is no sorting of the
@@ -478,10 +480,13 @@ export const ITimerService = createDecorator<ITimerService>('timerService');
 
 class PerfMarks {
 
-	private readonly _entries: [string, perf.PerformanceMark[]][] = [];
+	private readonly _entries = new Set<[string, perf.PerformanceMark[]]>();
 
-	setMarks(source: string, entries: perf.PerformanceMark[]): void {
-		this._entries.push([source, entries]);
+	setMarks(source: string, entries: perf.PerformanceMark[]): IDisposable {
+		const entry: [string, perf.PerformanceMark[]] = [source, entries];
+		this._entries.add(entry);
+		// Most marks are never removed, they must not be reported as a leaked disposable
+		return markAsSingleton(toDisposable(() => this._entries.delete(entry)));
 	}
 
 	getDuration(from: string, to: string): number {
@@ -512,7 +517,7 @@ class PerfMarks {
 	}
 
 	getEntries() {
-		return this._entries.slice(0);
+		return Array.from(this._entries);
 	}
 }
 
@@ -614,12 +619,12 @@ export abstract class AbstractTimerService implements ITimerService {
 		return this._startupMetrics;
 	}
 
-	setPerformanceMarks(source: string, marks: perf.PerformanceMark[]): void {
+	setPerformanceMarks(source: string, marks: perf.PerformanceMark[]): IDisposable {
 		// Perf marks are a shared resource because anyone can generate them
 		// and because of that we only accept marks that start with 'code/'
 		const codeMarks = marks.filter(mark => mark.name.startsWith('code/'));
-		this._marks.setMarks(source, codeMarks);
 		this._reportPerformanceMarks(source, codeMarks);
+		return this._marks.setMarks(source, codeMarks);
 	}
 
 	getPerformanceMarks(): [source: string, marks: readonly perf.PerformanceMark[]][] {
