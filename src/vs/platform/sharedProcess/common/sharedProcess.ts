@@ -14,6 +14,15 @@ export const SharedProcessChannelConnection = {
 	response: 'vscode:createSharedProcessChannelConnectionResult'
 };
 
+/**
+ * A channel connection over the structured-clone protocol
+ * (see `IStructuredCloneMessagePassingProtocol`).
+ */
+export const SharedProcessStructuredCloneChannelConnection = {
+	request: 'vscode:createSharedProcessStructuredCloneChannelConnection',
+	response: 'vscode:createSharedProcessStructuredCloneChannelConnectionResult'
+};
+
 export const SharedProcessRawConnection = {
 	request: 'vscode:createSharedProcessRawConnection',
 	response: 'vscode:createSharedProcessRawConnectionResult'

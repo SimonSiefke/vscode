@@ -5,6 +5,7 @@
 
 import { registerMainProcessRemoteService, registerSharedProcessRemoteService } from '../../ipc/electron-browser/services.js';
 import { ISharedWebContentExtractorService, IWebContentExtractorService } from '../common/webContentExtractor.js';
+import { WebContentExtractorChannelClient } from '../common/webContentExtractorIpc.js';
 
-registerMainProcessRemoteService(IWebContentExtractorService, 'webContentExtractor');
+registerMainProcessRemoteService(IWebContentExtractorService, 'webContentExtractor', { channelClientCtor: WebContentExtractorChannelClient, structuredClone: true });
 registerSharedProcessRemoteService(ISharedWebContentExtractorService, 'sharedWebContentExtractor');

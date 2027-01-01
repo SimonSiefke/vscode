@@ -33,7 +33,7 @@ suite('NativeMeteredConnectionService', () => {
 	test('reports the initial browser connection state to the main process', () => {
 		const channel = new TestChannel();
 		const mainProcessService = new class extends mock<IMainProcessService>() {
-			override getChannel(channelName: string): IChannel {
+			override getStructuredCloneChannel(channelName: string): IChannel {
 				assert.strictEqual(channelName, METERED_CONNECTION_CHANNEL);
 				return channel;
 			}

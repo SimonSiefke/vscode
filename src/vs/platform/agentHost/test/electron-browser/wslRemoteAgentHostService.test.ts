@@ -274,7 +274,7 @@ suite('WSLRemoteAgentHostService (renderer)', () => {
 			override async getCurrentExperiments() { return undefined; }
 		});
 		instantiationService.stub(ISharedProcessService, {
-			getChannel: () => asChannel(mainService),
+			getStructuredCloneChannel: () => asChannel(mainService),
 		} as Partial<ISharedProcessService>);
 
 		remoteAgentHostService = disposables.add(instantiationService.createInstance(EditorWindowRemoteAgentHostService));

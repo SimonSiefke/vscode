@@ -410,12 +410,12 @@ export class NativeWindow extends BaseWindow {
 		}
 
 		// Unattended restart (e.g. to apply an update while the user is away)
-		this.mainProcessService.registerChannel(UnattendedRestartChannelName, ProxyChannel.fromService({
+		this.mainProcessService.registerStructuredCloneChannel(UnattendedRestartChannelName, ProxyChannel.fromService({
 			canRestartUnattended: async () => ({
 				...await this.unattendedRestartService.canRestartUnattended(),
 				enabled: this.configurationService.getValue<boolean>(RESTART_WHEN_IDLE_SETTING) === true
 			})
-		} satisfies IUnattendedRestartReadinessProvider, this._store));
+		} satisfies IUnattendedRestartReadinessProvider, this._store, { enableMarshalling: false }));
 		this._register(this.unattendedRestartService.registerParticipant({
 			check: () => this.pendingWaitMarkerFiles > 0 ? 'cli.waitingForEditorClose' : undefined
 		}));

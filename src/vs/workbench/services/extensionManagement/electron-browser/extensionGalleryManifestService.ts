@@ -100,7 +100,7 @@ export class WorkbenchExtensionGalleryManifestService extends ExtensionGalleryMa
 			storageService,
 			telemetryService);
 
-		const channels = [{ name: 'shared process', channel: sharedProcessService.getChannel('extensionGalleryManifest') }];
+		const channels = [{ name: 'shared process', channel: sharedProcessService.getStructuredCloneChannel('extensionGalleryManifest') }];
 		const remoteConnection = remoteAgentService.getConnection();
 		if (remoteConnection) {
 			channels.push({ name: 'remote server', channel: remoteConnection.getChannel('extensionGalleryManifest') });

@@ -99,7 +99,7 @@ suite('Dev Container Agent Host Connector', () => {
 			});
 			const connector = store.add(new DevContainerAgentHostConnector(
 				new class extends mock<ISharedProcessService>() {
-					override getChannel(): IChannel {
+					override getStructuredCloneChannel(): IChannel {
 						const channel = ProxyChannel.fromService(service, store.add(new DisposableStore()), { unbufferedEvents: ['onDidChangeSandboxSupport', 'onDidReportUserState'] });
 						return {
 							listen: (event, arg) => channel.listen(undefined, event, arg),
@@ -234,7 +234,7 @@ suite('Dev Container Agent Host Connector', () => {
 			const channel = createDevContainerAgentHostChannel(service, store.add(new DisposableStore()));
 			const connector = store.add(new DevContainerAgentHostConnector(
 				new class extends mock<ISharedProcessService>() {
-					override getChannel(): IChannel {
+					override getStructuredCloneChannel(): IChannel {
 						return {
 							listen: (event, arg) => channel.listen('', event, arg),
 							call: (command, arg) => channel.call('', command, arg),
@@ -420,7 +420,7 @@ suite('Dev Container Agent Host Connector', () => {
 		});
 		const connector = store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					const channel = createDevContainerAgentHostChannel(service, store.add(new DisposableStore()));
 					return {
 						listen: (event, arg) => channel.listen('', event, arg),
@@ -489,7 +489,7 @@ suite('Dev Container Agent Host Connector', () => {
 		const configuration = new TestConfigurationService({ [DevContainerAgentHostEnabledSettingId]: true, [RemoteAgentHostsEnabledSettingId]: true, [DevContainerEngineSettingId]: 'ask' });
 		const connector = store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					const channel = createDevContainerAgentHostChannel(service, store.add(new DisposableStore()));
 					return {
 						listen: (event, arg) => channel.listen('', event, arg),
@@ -552,7 +552,7 @@ suite('Dev Container Agent Host Connector', () => {
 		}();
 		const connector = store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					const channel = createDevContainerAgentHostChannel(service, store.add(new DisposableStore()));
 					return {
 						listen: (event, arg) => channel.listen('', event, arg),
@@ -628,7 +628,7 @@ suite('Dev Container Agent Host Connector', () => {
 		}();
 		const connector = store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					const channel = createDevContainerAgentHostChannel(service, store.add(new DisposableStore()));
 					return {
 						listen: (event, arg) => channel.listen('', event, arg),
@@ -720,7 +720,7 @@ suite('Dev Container Agent Host Connector', () => {
 			}();
 			const connector = store.add(new DevContainerAgentHostConnector(
 				new class extends mock<ISharedProcessService>() {
-					override getChannel(): IChannel {
+					override getStructuredCloneChannel(): IChannel {
 						const channel = createDevContainerAgentHostChannel(service, store.add(new DisposableStore()));
 						return {
 							listen: (event, arg) => channel.listen('', event, arg),
@@ -824,7 +824,7 @@ suite('Dev Container Agent Host Connector', () => {
 		}();
 		const connector = store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					const channel = ProxyChannel.fromService(service, store.add(new DisposableStore()), { unbufferedEvents: ['onDidChangeSandboxSupport', 'onDidReportUserState'] });
 					return {
 						listen: (event, arg) => channel.listen(undefined, event, arg),
@@ -915,7 +915,7 @@ suite('Dev Container Agent Host Connector', () => {
 		}();
 		const connector = store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					const channel = ProxyChannel.fromService(service, store.add(new DisposableStore()), { unbufferedEvents: ['onDidChangeSandboxSupport', 'onDidReportUserState'] });
 					return {
 						listen: (event, arg) => channel.listen(undefined, event, arg),
@@ -1020,7 +1020,7 @@ suite('Dev Container Agent Host Connector', () => {
 		}();
 		return store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					return new class extends mock<IChannel>() {
 						override async call<T>(command: string, arg?: unknown): Promise<T> {
 							if (command !== 'hasEnvironmentVolume' || !Array.isArray(arg)) {
@@ -1119,7 +1119,7 @@ suite('Dev Container Agent Host Connector', () => {
 			const channel = ProxyChannel.fromService(service, store.add(new DisposableStore()), { unbufferedEvents: ['onDidChangeSandboxSupport', 'onDidReportUserState'] });
 			const connector = store.add(new DevContainerAgentHostConnector(
 				new class extends mock<ISharedProcessService>() {
-					override getChannel(): IChannel {
+					override getStructuredCloneChannel(): IChannel {
 						return {
 							listen: (event, arg) => channel.listen(undefined, event, arg),
 							call: (command, arg) => channel.call(undefined, command, arg),
@@ -1189,7 +1189,7 @@ suite('Dev Container Agent Host Connector', () => {
 			const events: Array<{ eventName: string; data: ITelemetryData | undefined }> = [];
 			const connector = store.add(new DevContainerAgentHostConnector(
 				new class extends mock<ISharedProcessService>() {
-					override getChannel(): IChannel {
+					override getStructuredCloneChannel(): IChannel {
 						return {
 							listen: (event, arg) => channel.listen('', event, arg),
 							call: (command, arg) => channel.call('', command, arg),
@@ -1371,7 +1371,7 @@ suite('Dev Container Agent Host Connector', () => {
 		let waitForConnection: () => Promise<never> = () => Promise.reject(new Error('Could not connect to the SSH host'));
 		const connector = store.add(new DevContainerAgentHostConnector(
 			new class extends mock<ISharedProcessService>() {
-				override getChannel(): IChannel {
+				override getStructuredCloneChannel(): IChannel {
 					return new class extends mock<IChannel>() {
 						override async call<T>(): Promise<T> { throw new Error('Must not run Docker locally'); }
 					}();
@@ -1567,7 +1567,7 @@ suite('Dev Container Agent Host Connector', () => {
 			}();
 			const connector = store.add(new DevContainerAgentHostConnector(
 				new class extends mock<ISharedProcessService>() {
-					override getChannel(): IChannel {
+					override getStructuredCloneChannel(): IChannel {
 						return new class extends mock<IChannel>() {
 							override async call<T>(): Promise<T> { throw new Error('Must not run Docker locally'); }
 						}();
@@ -1821,7 +1821,7 @@ suite('Dev Container Agent Host Connector', () => {
 			}
 		}();
 		const sharedProcessService = new class extends mock<ISharedProcessService>() {
-			override getChannel(): IChannel {
+			override getStructuredCloneChannel(): IChannel {
 				return channel;
 			}
 		}();

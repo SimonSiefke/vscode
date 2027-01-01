@@ -32,7 +32,7 @@ export class ExtensionManagementServerService extends Disposable implements IExt
 		@IInstantiationService instantiationService: IInstantiationService,
 	) {
 		super();
-		const localExtensionManagementService = this._register(instantiationService.createInstance(NativeExtensionManagementService, sharedProcessService.getChannel('extensions')));
+		const localExtensionManagementService = this._register(instantiationService.createInstance(NativeExtensionManagementService, sharedProcessService.getStructuredCloneChannel('extensions')));
 		this.localExtensionManagementServer = { extensionManagementService: localExtensionManagementService, id: 'local', label: localize('local', "Local") };
 		const remoteAgentConnection = remoteAgentService.getConnection();
 		if (remoteAgentConnection) {

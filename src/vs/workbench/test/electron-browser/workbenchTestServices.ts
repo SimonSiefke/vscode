@@ -59,6 +59,8 @@ export class TestSharedProcessService implements ISharedProcessService {
 	createRawConnection(): never { throw new Error('Not Implemented'); }
 	getChannel(channelName: string): any { return undefined; }
 	registerChannel(channelName: string, channel: any): void { }
+	getStructuredCloneChannel(channelName: string): any { return undefined; }
+	registerStructuredCloneChannel(channelName: string, channel: any): void { }
 	notifyRestored(): void { }
 }
 

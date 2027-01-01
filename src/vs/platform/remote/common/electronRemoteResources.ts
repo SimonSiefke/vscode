@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { UriComponents } from '../../../base/common/uri.js';
+import { URI } from '../../../base/common/uri.js';
 import { Client, IClientRouter, IConnectionHub } from '../../../base/parts/ipc/common/ipc.js';
 
 export const NODE_REMOTE_RESOURCE_IPC_METHOD_NAME = 'request';
@@ -18,7 +18,8 @@ export class NodeRemoteResourceRouter implements IClientRouter<string> {
 			throw new Error(`Call not found: ${command}`);
 		}
 
-		const uri = Array.isArray(arg) ? arg[0] as (UriComponents | undefined) : undefined;
+		// The URL is sent as a string (see `registerManagedRemoteResourceProtocol` in app.ts)
+		const uri = Array.isArray(arg) && typeof arg[0] === 'string' ? URI.parse(arg[0]) : undefined;
 		if (uri?.authority) {
 			const connection = hub.connections.find(c => c.ctx === uri.authority);
 			if (connection) {

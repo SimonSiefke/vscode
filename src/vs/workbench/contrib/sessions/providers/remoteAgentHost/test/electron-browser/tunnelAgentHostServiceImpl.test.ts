@@ -64,7 +64,7 @@ suite('TunnelAgentHostService discovery', () => {
 			instantiationService.stub(IInstantiationService, options.instantiationService);
 		}
 		instantiationService.stub(ISharedProcessService, new class extends mock<ISharedProcessService>() {
-			override getChannel(): IChannel {
+			override getStructuredCloneChannel(): IChannel {
 				return channel;
 			}
 		}());

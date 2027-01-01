@@ -46,7 +46,7 @@ export class TelemetryService extends Disposable implements ITelemetryService {
 
 		if (supportsTelemetry(productService, environmentService)) {
 			const isInternal = isInternalTelemetry(productService, configurationService);
-			const channel = sharedProcessService.getChannel('telemetryAppender');
+			const channel = sharedProcessService.getStructuredCloneChannel('telemetryAppender');
 			const config: ITelemetryServiceConfig = {
 				appenders: [new TelemetryAppenderClient(channel)],
 				commonProperties: resolveWorkbenchCommonProperties(

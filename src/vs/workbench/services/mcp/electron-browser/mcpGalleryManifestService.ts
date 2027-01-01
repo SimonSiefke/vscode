@@ -25,7 +25,7 @@ export class McpGalleryManifestService extends WorkbenchMcpGalleryManifestServic
 	) {
 		super(productService, remoteAgentService, requestService, logService, configurationService);
 
-		void this.syncMcpGalleryManifest(sharedProcessService.getChannel('mcpGalleryManifest'));
+		void this.syncMcpGalleryManifest(sharedProcessService.getStructuredCloneChannel('mcpGalleryManifest'));
 	}
 
 }

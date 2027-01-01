@@ -713,7 +713,7 @@ suite('SSHRemoteAgentHostService (renderer)', () => {
 		createdClients = [];
 
 		const sharedProcessService: Partial<ISharedProcessService> = {
-			getChannel: () => asChannel(mainService),
+			getStructuredCloneChannel: () => asChannel(mainService),
 		};
 
 		instantiationService = disposables.add(new TestInstantiationService());
@@ -1389,7 +1389,7 @@ suite('SSHRemoteAgentHostService endpoint selection preference (renderer)', () =
 		disposables.add({ dispose: () => mainService.dispose() });
 
 		const sharedProcessService: Partial<ISharedProcessService> = {
-			getChannel: () => asChannel(mainService),
+			getStructuredCloneChannel: () => asChannel(mainService),
 		};
 
 		const instantiationService = disposables.add(new TestInstantiationService());
@@ -1660,7 +1660,7 @@ suite('SSHRemoteAgentHostService host key verification (renderer)', () => {
 	setup(() => {
 		mainService = disposables.add(new MockSSHMainService());
 		const sharedProcessService: Partial<ISharedProcessService> = {
-			getChannel: () => asChannel(mainService),
+			getStructuredCloneChannel: () => asChannel(mainService),
 		};
 
 		const instantiationService = disposables.add(new TestInstantiationService());
@@ -2262,7 +2262,7 @@ suite('SSHRemoteAgentHostService lifecycle (renderer)', () => {
 			override async getCurrentExperiments() { return undefined; }
 		});
 		instantiationService.stub(ISharedProcessService, {
-			getChannel: () => asChannel(mainService),
+			getStructuredCloneChannel: () => asChannel(mainService),
 		} as Partial<ISharedProcessService>);
 
 		remoteAgentHostService = disposables.add(instantiationService.createInstance(EditorWindowRemoteAgentHostService));
@@ -2331,7 +2331,7 @@ suite('SSHRemoteAgentHostService lifecycle (renderer)', () => {
 			override async getCurrentExperiments() { return undefined; }
 		});
 		rendererInstantiationService.stub(ISharedProcessService, {
-			getChannel: () => channel,
+			getStructuredCloneChannel: () => channel,
 		} as Partial<ISharedProcessService>);
 		rendererInstantiationService.stub(IQuickInputService, {} as Partial<IQuickInputService>);
 		rendererInstantiationService.stub(INotificationService, new CapturingNotificationService() as Partial<INotificationService>);

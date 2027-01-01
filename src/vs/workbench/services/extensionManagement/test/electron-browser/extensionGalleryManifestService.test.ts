@@ -181,7 +181,7 @@ suite('WorkbenchExtensionGalleryManifestService', () => {
 
 		instantiationService.stub(ISharedProcessService, new class extends mock<ISharedProcessService>() {
 			override registerChannel(): void { }
-			override getChannel(_channelName: string): any {
+			override getStructuredCloneChannel(_channelName: string): any {
 				return {
 					call: () => {
 						if (sharedAuthorizationError) {
@@ -1178,7 +1178,7 @@ suite('WorkbenchExtensionGalleryManifestService', () => {
 		const remoteChannel = createChannel('remote');
 		instantiationService.stub(ISharedProcessService, new class extends mock<ISharedProcessService>() {
 			override registerChannel(): void { }
-			override getChannel<T extends IChannel>(): T {
+			override getStructuredCloneChannel<T extends IChannel>(): T {
 				return sharedChannel as T;
 			}
 		}());

@@ -13,4 +13,4 @@ export interface IExternalTerminalService extends ICommonExternalTerminalService
 	readonly _serviceBrand: undefined;
 }
 
-registerMainProcessRemoteService(IExternalTerminalService, 'externalTerminal');
+registerMainProcessRemoteService(IExternalTerminalService, 'externalTerminal', { structuredClone: true });

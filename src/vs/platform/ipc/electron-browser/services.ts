@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IChannel, ProxyChannel } from '../../../base/parts/ipc/common/ipc.js';
+import { IChannel, IServerChannel, ProxyChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { SyncDescriptor } from '../../instantiation/common/descriptors.js';
 import { registerSingleton } from '../../instantiation/common/extensions.js';
 import { createDecorator, IInstantiationService, ServiceIdentifier } from '../../instantiation/common/instantiation.js';
@@ -12,7 +12,7 @@ import { IRemoteService } from '../common/services.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ChannelClientCtor<T> = { new(channel: IChannel, ...args: any[]): T };
-type Remote = { getChannel(channelName: string): IChannel };
+type Remote = { getChannel(channelName: string): IChannel; getStructuredCloneChannel?(channelName: string): IChannel };
 
 abstract class RemoteServiceStub<T extends object> {
 	constructor(
@@ -21,21 +21,30 @@ abstract class RemoteServiceStub<T extends object> {
 		remote: Remote,
 		instantiationService: IInstantiationService
 	) {
-		const channel = remote.getChannel(channelName);
+		const channel = options?.structuredClone ? remote.getStructuredCloneChannel!(channelName) : remote.getChannel(channelName);
 
 		if (isRemoteServiceWithChannelClientOptions(options)) {
 			return instantiationService.createInstance(new SyncDescriptor(options.channelClientCtor, [channel]));
 		}
 
-		return ProxyChannel.toService(channel, options?.proxyOptions);
+		// Structured-clone channels never walk messages to revive them
+		return ProxyChannel.toService(channel, options?.structuredClone ? { ...options.proxyOptions, enableMarshalling: false } : options?.proxyOptions);
 	}
 }
 
-export interface IRemoteServiceWithChannelClientOptions<T> {
+interface IRemoteServiceOptions {
+	/**
+	 * Use the structured-clone connection (see `IMainProcessService.getStructuredCloneChannel`).
+	 * The service then has to send and receive structured-cloneable data only.
+	 */
+	readonly structuredClone?: boolean;
+}
+
+export interface IRemoteServiceWithChannelClientOptions<T> extends IRemoteServiceOptions {
 	readonly channelClientCtor: ChannelClientCtor<T>;
 }
 
-export interface IRemoteServiceWithProxyOptions {
+export interface IRemoteServiceWithProxyOptions extends IRemoteServiceOptions {
 	readonly proxyOptions?: ProxyChannel.ICreateProxyServiceOptions;
 }
 
@@ -77,6 +86,20 @@ export interface ISharedProcessService extends IRemoteService {
 	 * listeners to enable the data flow.
 	 */
 	createRawConnection(): Promise<MessagePort>;
+
+	/**
+	 * Returns a channel of the shared process connection that structured-clones
+	 * its messages (see `IStructuredCloneMessagePassingProtocol`). Its calls,
+	 * results and events carry structured-cloneable data only: callers convert
+	 * for example a `URI` to a string or a `VSBuffer` to a `Uint8Array`, and the
+	 * receiving side converts them back.
+	 */
+	getStructuredCloneChannel(channelName: string): IChannel;
+
+	/**
+	 * Like {@link registerChannel}, but on the structured-clone connection.
+	 */
+	registerStructuredCloneChannel(channelName: string, channel: IServerChannel<string>): void;
 
 	notifyRestored(): void;
 }

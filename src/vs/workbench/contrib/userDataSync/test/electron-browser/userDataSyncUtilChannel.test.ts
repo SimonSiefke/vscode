@@ -51,6 +51,14 @@ class RecordingSharedProcessService implements ISharedProcessService {
 		this.channelRegistration = { channelName, channel };
 	}
 
+	getStructuredCloneChannel(): IChannel {
+		throw new Error('Not implemented');
+	}
+
+	registerStructuredCloneChannel(channelName: string, channel: IServerChannel<string>): void {
+		this.registerChannel(channelName, channel);
+	}
+
 	createRawConnection(): Promise<MessagePort> {
 		throw new Error('Not implemented');
 	}
